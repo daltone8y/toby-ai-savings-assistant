@@ -15,7 +15,7 @@ const MONTH_NAMES = [
   "december",
 ];
 
-const DAY_MS = 24*60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 function monthIndex(name: string): number {
   const lower = name.toLowerCase();
@@ -175,7 +175,7 @@ export function extractSavings(content: string): {
     };
   }
 
-  if (/buy\s+one\s+get\s+one\s+(?:free|(\d{1,3})\s*%?\s*off)/i) {
+  if (/buy\s+one\s+get\s+one\s+(?:free|(\d{1,3})\s*%?\s*off)/i.test(content)) {
     return {
       note: "Buy-one-get-one offer found in the source — savings depend on item price",
       confidence: "medium",
