@@ -14,7 +14,6 @@ import { clientIp, consumeRateLimit } from "../_shared/rateLimit.ts";
  */
 
 const PASS_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-const PROMO_REF_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 interface UnlockRequest {
   action?: string;
@@ -31,8 +30,6 @@ interface PromoPayload {
   c?: string;
   exp?: number;
 }
-
-const PROMO_REF_TTL_MS_EXPORT = PROMO_REF_TTL_MS;
 
 Deno.serve(async (req: Request) => {
   const cors = resolveCors(req);
@@ -169,5 +166,3 @@ Deno.serve(async (req: Request) => {
 
   return jsonResponse({ error: "Unsupported action." }, 400, cors);
 });
-
-export const PROMO_REF_TTL = PROMO_REF_TTL_MS_EXPORT;
