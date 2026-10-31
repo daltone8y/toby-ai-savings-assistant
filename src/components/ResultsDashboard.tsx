@@ -7,11 +7,23 @@ import { PILLAR_LABELS } from '@/utils/search';
 
 interface ResultsDashboardProps {
   result: SearchResult;
+  zipCode: string;
   onPaywall: (trigger: PaywallTrigger) => void;
+  unlocked: boolean;
+  pendingTrigger: PaywallTrigger | null;
+  onActionComplete: () => void;
   onNewSearch: () => void;
 }
 
-export function ResultsDashboard({ result, onPaywall, onNewSearch }: ResultsDashboardProps) {
+export function ResultsDashboard({
+  result,
+  zipCode,
+  onPaywall,
+  unlocked,
+  pendingTrigger,
+  onActionComplete,
+  onNewSearch,
+}: ResultsDashboardProps) {
   const hasResults = result.deals.length > 0;
 
   // No results state
@@ -50,6 +62,13 @@ export function ResultsDashboard({ result, onPaywall, onNewSearch }: ResultsDash
 
   const dealsWithSavings = result.deals.filter((d) => d.estimatedSavings != null);
   const totalSavings = dealsWithSavings.reduce((sum, d) => sum + (d.estimatedSavings || 0), 0);
+
+  // Exactly one deal across the whole report earns the TOP SAVINGS badge, and it
+  // only appears when a real dollar amount backs the claim.
+  const rankedBySavings = result.deals
+    .filter((d) => (d.estimatedSavings ?? 0) > 0)
+    .sort((a, b) => (b.estimatedSavings ?? 0) - (a.estimatedSavings ?? 0));
+  const topDealId = rankedBySavings.length > 0 ? rankedBySavings[0].id : null;
 
   return (
     <div className="w-full max-w-5xl mx-auto mt-8 sm:mt-12 animate-slide-up">
@@ -92,8 +111,16 @@ export function ResultsDashboard({ result, onPaywall, onNewSearch }: ResultsDash
             <div className="flex-1 h-px bg-slate-800" />
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
-            {group.deals.map((deal, idx) => (
-              <DealCard key={deal.id} deal={deal} rank={idx} onPaywall={onPaywall} />
+            {group.deals.map((deal) => (
+              <DealCard
+                key={deal.id}
+                deal={deal}
+                isTopDeal={deal.id === topDealId}
+                unlocked={unlocked}
+                pendingTrigger={pendingTrigger}
+                onPaywall={onPaywall}
+                onActionComplete={onActionComplete}
+              />
             ))}
           </div>
         </div>
@@ -110,6 +137,7 @@ export function ResultsDashboard({ result, onPaywall, onNewSearch }: ResultsDash
       {/* Social share bar */}
       <ShareBar
         query={result.query}
+        zipCode={zipCode}
         totalSavings={totalSavings}
       />
 

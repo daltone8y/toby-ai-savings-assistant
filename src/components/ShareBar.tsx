@@ -3,14 +3,31 @@ import { Share2, Twitter, Facebook, Link2, Check } from 'lucide-react';
 
 interface ShareBarProps {
   query: string;
+  zipCode?: string;
+  /** Sum of the specific savings amounts found — an estimate, never a realized total. */
   totalSavings: number;
 }
 
-export function ShareBar({ query, totalSavings }: ShareBarProps) {
+/**
+ * Builds a link that reproduces the search, so a recipient lands on the same
+ * report instead of the empty hero screen.
+ */
+function buildShareUrl(query: string, zipCode?: string): string {
+  if (typeof window === 'undefined') return '';
+  const url = new URL(window.location.origin);
+  if (query.trim()) url.searchParams.set('q', query.trim());
+  if (zipCode && zipCode.trim()) url.searchParams.set('zip', zipCode.trim());
+  return url.toString();
+}
+
+export function ShareBar({ query, zipCode, totalSavings }: ShareBarProps) {
   const [copied, setCopied] = useState(false);
 
-  const shareText = `I just saved $${totalSavings.toFixed(2)} using Toby, the AI savings search engine! Search any item and Toby digs up the best deals. Check it out:`;
-  const shareUrl = typeof window !== 'undefined' ? window.location.origin : '';
+  const hasTotal = totalSavings > 0;
+  const shareText = hasTotal
+    ? `Toby estimated about $${totalSavings.toFixed(2)} in possible savings on "${query}". Search any item and Toby digs up the deals:`
+    : `Toby dug up deals on "${query}". Search any item and Toby digs up the best offers:`;
+  const shareUrl = buildShareUrl(query, zipCode);
 
   const tweetUrl = `https://twitter.com/intent/tweet?text=${encodeURIComponent(shareText)}&url=${encodeURIComponent(shareUrl)}`;
   const facebookUrl = `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(shareUrl)}&quote=${encodeURIComponent(shareText)}`;
@@ -37,7 +54,9 @@ export function ShareBar({ query, totalSavings }: ShareBarProps) {
     <div className="flex flex-col sm:flex-row items-center gap-3 bg-slate-900/60 border border-slate-800 rounded-xl px-4 py-3 mt-6 animate-slide-up">
       <div className="flex items-center gap-2 text-sm text-slate-400">
         <Share2 className="w-4 h-4 text-emerald-400" />
-        <span className="font-medium">Share your savings find:</span>
+        <span className="font-medium">
+          Share {hasTotal ? `~$${totalSavings.toFixed(2)} in estimated savings` : 'this search'}:
+        </span>
       </div>
       <div className="flex items-center gap-2">
         <a
