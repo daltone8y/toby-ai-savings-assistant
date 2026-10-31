@@ -75,8 +75,27 @@ interface SecretRow {
   api_key: string;
 }
 
+/**
+ * Only the secret-table calls this helper makes. Narrowing the parameter keeps
+ * the assignability check against the real Supabase client shallow enough for
+ * TypeScript to complete (a wider structural type trips TS2589).
+ */
+export interface SecretStore {
+  from(table: string): {
+    select(columns: string): {
+      eq(
+        column: string,
+        value: string,
+      ): {
+        maybeSingle<T>(): PromiseLike<{ data: T | null; error: { message: string } | null }>;
+      };
+    };
+    insert(row: Record<string, unknown>): PromiseLike<{ error: { message: string } | null }>;
+  };
+}
+
 export async function getUnlockSecret(
-  supabase: SupabaseClientLike,
+  supabase: SecretStore,
 ): Promise<string | null> {
   const fromEnv = Deno.env.get("UNLOCK_SECRET");
   if (fromEnv && fromEnv.length >= 24) return fromEnv;
