@@ -30,7 +30,7 @@ export function clientIp(req: Request): string {
  * migration degrades availability rather than taking search down.
  */
 export async function consumeRateLimit(
-  supabase: SupabaseClientLike,
+  supabase: RpcCapable,
   limitKey: string,
   maxCount: number,
   windowSeconds: number,
