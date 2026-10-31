@@ -19,7 +19,9 @@ export function base64UrlEncode(bytes: Uint8Array): string {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-export function base64UrlDecode(value: string): Uint8Array {
+// No explicit return annotation: inference keeps the result ArrayBuffer-backed,
+// which is what WebCrypto's BufferSource parameters accept.
+export function base64UrlDecode(value: string) {
   const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
   const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=");
   const binary = atob(padded);

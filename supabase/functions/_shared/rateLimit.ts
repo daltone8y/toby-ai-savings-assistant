@@ -1,4 +1,15 @@
-import type { SupabaseClientLike } from "./supabase.ts";
+/**
+ * Only `rpc` is needed here. Declaring that one method (rather than the whole
+ * client slice) keeps the assignability check cheap: comparing the real
+ * Supabase client against a wider structural type can exceed TypeScript's
+ * instantiation depth.
+ */
+export interface RpcCapable {
+  rpc(
+    fn: string,
+    args: Record<string, unknown>,
+  ): PromiseLike<{ data?: unknown; error: { message: string } | null }>;
+}
 
 /**
  * Server-side rate limiting for the public edge functions.
