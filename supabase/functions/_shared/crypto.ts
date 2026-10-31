@@ -8,8 +8,6 @@
  * client: it can only be opened by an edge function holding the secret.
  */
 
-import type { SupabaseClientLike } from "./supabase.ts";
-
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
