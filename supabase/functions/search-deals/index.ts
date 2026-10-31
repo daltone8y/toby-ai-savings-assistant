@@ -470,7 +470,7 @@ function deduplicateDeals(deals: DealResult[]): DealResult[] {
 
 function buildSteps(
   result: TavilyResult,
-  promoCode: string | undefined,
+  hasPromoCode: boolean,
   pillarLabel: string,
   offerType?: string,
 ): string[] {
@@ -494,9 +494,9 @@ function buildSteps(
     steps.push("Sign up for the store's loyalty or rewards program if you haven't already.");
     steps.push("Check if the offer requires a minimum purchase or specific item.");
     steps.push("Complete your purchase using your loyalty account to earn the bonus.");
-  } else if (promoCode) {
+  } else if (hasPromoCode) {
     steps.push(`Add your items to the cart and proceed to checkout.`);
-    steps.push(`Enter promo code ${promoCode} in the discount or promo code field.`);
+    steps.push("Reveal the promo code on this card, then enter it in the discount field.");
     steps.push("Verify the discount is applied before completing your purchase.");
   } else if (offerType === "BOGO") {
     steps.push("Add two qualifying items to your cart.");
@@ -514,20 +514,22 @@ function buildSteps(
 // Main deal extraction
 // ---------------------------------------------------------------------------
 
-function extractDealFromResult(
+async function extractDealFromResult(
   result: TavilyResult,
   pillar: string,
   pillarLabel: string,
   index: number,
+  secret: string | null,
   zipCode?: string,
   favoriteStores?: string[],
-): DealResult | null {
+): Promise<DealResult | null> {
   if (!result.title || !result.url) return null;
 
   const content = result.content || "";
   const hostname = extractHostname(result.url);
   const savings = extractSavings(content);
-  const promoCode = extractPromoCode(content);
+  const extractedCode = extractPromoCode(content);
+  const promoCode = extractedCode;
   const offerType = detectOfferType(content);
   const expirationDate = extractExpirationDate(content);
   const merchant = extractMerchant(result, hostname);
@@ -541,8 +543,18 @@ function extractDealFromResult(
     pillar,
   );
 
+  // The code itself never leaves the server: the client gets a sealed handle it
+  // can only exchange for the code through unlock-deal.
+  const promoRef =
+    extractedCode && secret
+      ? await sealJson(secret, {
+          c: extractedCode,
+          exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
+        })
+      : undefined;
+
   return {
-    id: `deal-${pillar}-${index}`,
+    id: `deal-${pillar}-${dealFingerprint(result.url, result.title)}`,
     pillar,
     pillarLabel,
     businessName: cleanTitle(result.title),
@@ -551,11 +563,12 @@ function extractDealFromResult(
     estimatedSavings: savings.amount,
     savingsNote: savings.note,
     savingsConfidence: savings.confidence,
-    promoCode,
+    hasPromo: !!extractedCode,
+    promoRef,
     destinationUrl: result.url,
     sourceUrl: result.url,
     sourceName: hostname,
-    steps: buildSteps(result, promoCode, pillarLabel, offerType),
+    steps: buildSteps(result, !!extractedCode, pillarLabel, offerType),
     isLocal: location.isLocal,
     distance: location.distance,
     locationLabel: location.label,
@@ -577,6 +590,7 @@ async function searchPillar(
   term: string,
   location: string,
   stores: string,
+  secret: string | null,
   zipCode?: string,
   favoriteStores?: string[],
 ): Promise<DealResult[]> {
@@ -603,11 +617,12 @@ async function searchPillar(
 
   for (let i = 0; i < (data.results || []).length; i++) {
     if (!isRelevant(data.results[i], term, pillarConfig.pillar)) continue;
-    const deal = extractDealFromResult(
+    const deal = await extractDealFromResult(
       data.results[i],
       pillarConfig.pillar,
       pillarConfig.label,
       i,
+      secret,
       zipCode,
       favoriteStores,
     );
