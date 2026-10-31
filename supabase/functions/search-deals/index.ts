@@ -706,7 +706,10 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    const secret = await getUnlockSecret(supabase);
+    // `createClient`'s generic type is deep enough that a structural comparison
+    // against SecretStore trips TS2589; the cast is a typing boundary only —
+    // SecretStore is exactly the slice getUnlockSecret uses.
+    const secret = await getUnlockSecret(supabase as unknown as SecretStore);
     const { data: secretRow, error: secretError } = await supabase
       .from("api_secrets")
       .select("api_key")
