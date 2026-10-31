@@ -1,0 +1,848 @@
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Client-Info, Apikey",
+};
+
+interface SearchRequest {
+  query: string;
+  zipCode?: string;
+  favoriteStores?: string[];
+}
+
+interface TavilyResult {
+  title: string;
+  url: string;
+  content: string;
+  score?: number;
+}
+
+interface TavilyResponse {
+  results: TavilyResult[];
+  answer?: string;
+}
+
+type Confidence = "high" | "medium" | "low";
+type LocationLabel = "local" | "national" | "store-specific" | "unverified";
+type VerificationLabel = "verified" | "partially-verified" | "unverified";
+
+interface DealResult {
+  id: string;
+  pillar: string;
+  pillarLabel: string;
+  businessName: string;
+  merchant?: string;
+  description: string;
+  estimatedSavings?: number;
+  savingsNote?: string;
+  savingsConfidence: Confidence;
+  promoCode?: string;
+  destinationUrl: string;
+  sourceUrl: string;
+  sourceName: string;
+  steps: string[];
+  isLocal: boolean;
+  distance?: string;
+  locationLabel: LocationLabel;
+  locationNote: string;
+  verificationLabel: VerificationLabel;
+  verificationNote: string;
+  expirationDate?: string;
+  offerType?: string;
+}
+
+const PILLAR_CONFIG = [
+  {
+    pillar: "A",
+    label: "Coupons & Cash-Back",
+    query: (term: string, location: string, stores: string) =>
+      `${term} coupon code promo code discount ${stores} 2025`,
+  },
+  {
+    pillar: "B",
+    label: "Local Deals & Events",
+    query: (term: string, location: string, stores: string) =>
+      `${term} local deals in-store specials ${location}${stores}`,
+  },
+  {
+    pillar: "C",
+    label: "Rebates & Loyalty Hacks",
+    query: (term: string, location: string, stores: string) =>
+      `${term} manufacturer rebate loyalty program rewards sign up bonus`,
+  },
+  {
+    pillar: "D",
+    label: "Strategic Savings Advice",
+    query: (term: string, location: string, stores: string) =>
+      `how to save money on ${term} price match negotiation cheaper alternatives`,
+  },
+] as const;
+
+// ---------------------------------------------------------------------------
+// Utility helpers
+// ---------------------------------------------------------------------------
+
+function extractHostname(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
+}
+
+function cleanTitle(title: string): string {
+  return title
+    .replace(/\s*[|–\-—]\s*.*$/, "")
+    .replace(/\s*•\s*.*$/, "")
+    .replace(/\s*::\s*.*$/, "")
+    .trim()
+    .substring(0, 80);
+}
+
+function truncateDescription(text: string, maxLen = 240): string {
+  const clean = text.replace(/\s+/g, " ").trim();
+  if (clean.length <= maxLen) return clean;
+  const truncated = clean.substring(0, maxLen);
+  const lastSentence = truncated.lastIndexOf(". ");
+  if (lastSentence > maxLen * 0.5) {
+    return truncated.substring(0, lastSentence + 1);
+  }
+  return truncated + "...";
+}
+
+// ---------------------------------------------------------------------------
+// Merchant extraction
+// ---------------------------------------------------------------------------
+
+function extractMerchant(
+  result: TavilyResult,
+  hostname: string,
+): string | undefined {
+  const content = result.content || "";
+  const title = result.title || "";
+
+  // Look for "at <Store>" patterns
+  const atStoreMatch = content.match(/\bat\s+([A-Z][a-zA-Z0-9]+(?:\s+[A-Z][a-zA-Z0-9]+)?)\b/);
+  if (atStoreMatch) return atStoreMatch[1];
+
+  // Look for known retailer names in content or title
+  const knownRetailers = [
+    "Walmart", "Target", "Amazon", "Best Buy", "Costco", "Kroger",
+    "Dollar General", "Dollar Tree", "Family Dollar", "Walgreens",
+    "CVS", "Home Depot", "Lowes", "Macy's", "Kohl's", "TJ Maxx",
+    "Marshalls", "Ross", "Aldi", "Trader Joe's", "Publix", "Safeway",
+    "Sam's Club", "BJ's", "Rite Aid", "Staples", "Office Depot",
+    "Big Lots", "Five Below", "IKEA", "Nordstrom", "Gap", "Old Navy",
+  ];
+  for (const retailer of knownRetailers) {
+    if (content.includes(retailer) || title.includes(retailer)) {
+      return retailer;
+    }
+  }
+
+  // Fall back to domain-derived name (capitalize first letter)
+  const domainMatch = hostname.match(/^([a-z]+)/);
+  if (domainMatch) {
+    return domainMatch[1].charAt(0).toUpperCase() + domainMatch[1].slice(1);
+  }
+
+  return undefined;
+}
+
+// ---------------------------------------------------------------------------
+// Offer type detection
+// ---------------------------------------------------------------------------
+
+function detectOfferType(content: string): string | undefined {
+  const lower = content.toLowerCase();
+  if (/coupon\s*code|promo\s*code|promo\s*code/.test(lower)) return "Coupon Code";
+  if (/cashback|cash\s*back/.test(lower)) return "Cash Back";
+  if (/rebate/.test(lower)) return "Rebate";
+  if (/buy\s+one\s+get\s+one|bogo/.test(lower)) return "BOGO";
+  if (/loyalty|rewards?\s+program|sign\s*up\s*bonus/.test(lower)) return "Loyalty Reward";
+  if (/clearance|closeout|final\s*sale/.test(lower)) return "Clearance";
+  if (/free\s*shipping/.test(lower)) return "Free Shipping";
+  if (/\d{1,2}%\s*off|save\s+\d{1,2}%/.test(lower)) return "Percent Off";
+  if (/\$\d+\s*off|save\s*\$/.test(lower)) return "Dollar Off";
+  if (/price\s*match/.test(lower)) return "Price Match";
+  return undefined;
+}
+
+// ---------------------------------------------------------------------------
+// Expiration date extraction
+// ---------------------------------------------------------------------------
+
+function extractExpirationDate(content: string): string | undefined {
+  const patterns = [
+    /expir(?:e[sd]?|ation)[:\s]+(\w+\s+\d{1,2},?\s*\d{0,4})/i,
+    /valid\s+(?:through|until|till)[:\s]+(\w+\s+\d{1,2},?\s*\d{0,4})/i,
+    /ends?\s+(?:on\s+)?(\w+\s+\d{1,2},?\s*\d{0,4})/i,
+    /through\s+(\w+\s+\d{1,2},?\s*\d{0,4})/i,
+    /(\d{1,2}\/\d{1,2}\/\d{2,4})\s*(?:expiration|expiry|valid\s+until)/i,
+  ];
+
+  for (const pattern of patterns) {
+    const match = content.match(pattern);
+    if (match) {
+      const dateStr = match[1].trim();
+      // Check if the date is in the past
+      const parsed = new Date(dateStr);
+      if (!isNaN(parsed.getTime())) {
+        const now = new Date();
+        if (parsed < now) {
+          return `${dateStr} (may be expired)`;
+        }
+        return dateStr;
+      }
+      return dateStr;
+    }
+  }
+
+  return undefined;
+}
+
+// ---------------------------------------------------------------------------
+// Savings extraction — improved with more patterns
+// ---------------------------------------------------------------------------
+
+function extractSavings(
+  content: string,
+): { amount?: number; note: string; confidence: Confidence } {
+  // Dollar-off patterns — expanded
+  const dollarOffMatch = content.match(
+    /\$(\d+(?:,\d{3})*(?:\.\d{2})?)\s*(?:off|discount|savings|saved|cashback|cash\s*back|rebate|bonus|credit)/i,
+  );
+  const saveDollarMatch = content.match(
+    /save\s*\$(\d+(?:,\d{3})*(?:\.\d{2})?)/i,
+  );
+  const offDollarMatch = content.match(
+    /\$(\d+(?:,\d{3})*(?:\.\d{2})?)\s*off\b/i,
+  );
+
+  if (dollarOffMatch || saveDollarMatch || offDollarMatch) {
+    const amount = parseFloat((dollarOffMatch || saveDollarMatch || offDollarMatch)![1].replace(/,/g, ""));
+    return {
+      amount,
+      note: "Dollar-amount discount found in source content",
+      confidence: "high",
+    };
+  }
+
+  // Percentage off
+  const percentOffMatch = content.match(/(\d{1,2})%\s*off/i);
+  const savePercentMatch = content.match(/save\s+(\d{1,2})%/i);
+
+  if (percentOffMatch || savePercentMatch) {
+    const pct = parseInt((percentOffMatch || savePercentMatch)![1], 10);
+    return {
+      note: `${pct}% off mentioned in source — final savings depend on your purchase amount`,
+      confidence: "medium",
+    };
+  }
+
+  // BOGO
+  const bogoMatch = content.match(/buy\s+one\s+get\s+one\s+(?:free|50%?\s*off)/i);
+  if (bogoMatch) {
+    return {
+      note: "Buy one get one offer found in source — savings depend on item price",
+      confidence: "medium",
+    };
+  }
+
+  // Free shipping
+  if (/free\s*shipping/i.test(content)) {
+    return {
+      note: "Free shipping offer found in source — shipping savings depend on your order",
+      confidence: "medium",
+    };
+  }
+
+  // Check if content mentions any deal-related terms at all
+  const hasDealTerms = /deal|offer|discount|sale|save|special|coupon|promo|rebate|clearance/i.test(content);
+  if (hasDealTerms) {
+    return {
+      note: "Offer mentioned in source but no specific savings amount was found — click through to verify current pricing",
+      confidence: "low",
+    };
+  }
+
+  return {
+    note: "No specific offer details found in source content — check the link to see if a deal is available",
+    confidence: "low",
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Promo code extraction — improved
+// ---------------------------------------------------------------------------
+
+function extractPromoCode(content: string): string | undefined {
+  const patterns = [
+    /(?:promo|coupon|code)\s*[:#]\s*([A-Z0-9]{3,20})\b/i,
+    /use\s+code\s+([A-Z0-9]{3,20})\b/i,
+    /code\s+([A-Z0-9]{3,20})\s+at\s+checkout/i,
+    /promo\s*code\s*[:\s]+([A-Z0-9]{3,20})\b/i,
+    /with\s+code\s+([A-Z0-9]{3,20})\b/i,
+  ];
+  for (const pattern of patterns) {
+    const match = content.match(pattern);
+    if (match) return match[1].toUpperCase();
+  }
+  return undefined;
+}
+
+// ---------------------------------------------------------------------------
+// Location detection — evidence-based, not keyword-based
+// ---------------------------------------------------------------------------
+
+function detectLocation(
+  result: TavilyResult,
+  pillar: string,
+  zipCode?: string,
+  favoriteStores?: string[],
+): {
+  label: LocationLabel;
+  note: string;
+  isLocal: boolean;
+  distance?: string;
+} {
+  const content = (result.content || "").toLowerCase();
+  const title = (result.title || "").toLowerCase();
+  const fullText = `${content} ${title}`;
+
+  // Pillar D (Strategic Savings Advice) is never location-specific
+  if (pillar === "D") {
+    return {
+      label: "unverified",
+      note: "Savings strategy — not a location-specific offer",
+      isLocal: false,
+    };
+  }
+
+  // Pillar B (Local Deals) — needs real evidence of local specificity
+  if (pillar === "B") {
+    // Evidence that a specific store/location is mentioned
+    const hasSpecificLocation =
+      /\b\d{5}\b/.test(content) ||
+      /in\s+your\s+area|at\s+your\s+local|near\s+you/.test(content) ||
+      (zipCode && content.includes(zipCode));
+
+    // Check if a favorite store is specifically mentioned
+    const mentionedStores = (favoriteStores || []).filter((store) => {
+      const storeLower = store.toLowerCase();
+      return content.includes(storeLower) || title.includes(storeLower);
+    });
+
+    if (mentionedStores.length > 0 && hasSpecificLocation) {
+      return {
+        label: "store-specific",
+        note: `Available at ${mentionedStores[0]} — location based on search results`,
+        isLocal: true,
+        distance: "Nearby",
+      };
+    }
+
+    if (hasSpecificLocation) {
+      return {
+        label: "local",
+        note: zipCode
+          ? `Local deal found near ZIP code ${zipCode}`
+          : "Local deal found based on your area",
+        isLocal: true,
+        distance: "Nearby",
+      };
+    }
+
+    // Pillar B results without specific location evidence
+    return {
+      label: "unverified",
+      note: "Found in local deals search but no specific store location was identified — verify local availability before visiting",
+      isLocal: false,
+    };
+  }
+
+  // Pillars A and C — coupons and rebates are typically national
+  // Check for evidence of geographic restriction
+  const hasGeoRestriction =
+    /\bonly\s+(?:at|in|available\s+at)\b/.test(fullText) ||
+    /select\s+(?:locations|stores|areas)/.test(fullText) ||
+    /not\s+(?:available|valid)\s+(?:in|at)\s+(?:all\s+)?(?:locations|stores|areas)/.test(fullText);
+
+  // Check for "participating locations" — means national but local may vary
+  const participatingOnly = /participating\s+(?:locations|stores|retailers)/.test(fullText);
+
+  // Check if a specific store chain is the primary subject
+  const mentionedStores = (favoriteStores || []).filter((store) => {
+    const storeLower = store.toLowerCase();
+    return content.includes(storeLower) || title.includes(storeLower);
+  });
+
+  if (hasGeoRestriction || participatingOnly) {
+    return {
+      label: "national",
+      note: "National offer — local availability may vary. Check if your local store is participating.",
+      isLocal: false,
+    };
+  }
+
+  if (mentionedStores.length > 0) {
+    // The store is mentioned but that doesn't mean the deal is at that specific store
+    return {
+      label: "national",
+      note: `Offer found mentioning ${mentionedStores[0]} — appears to be a national offer. Verify it's available at your local store.`,
+      isLocal: false,
+    };
+  }
+
+  // Default for coupons/rebates: national offer
+  return {
+    label: "national",
+    note: "National offer — local availability may vary",
+    isLocal: false,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Verification logic — based on what evidence the source actually provides
+// ---------------------------------------------------------------------------
+
+function assessVerification(
+  result: TavilyResult,
+  savings: { amount?: number; note: string; confidence: Confidence },
+  promoCode: string | undefined,
+  expirationDate: string | undefined,
+  offerType: string | undefined,
+  pillar: string,
+): { label: VerificationLabel; note: string } {
+  const content = result.content || "";
+  const contentLower = content.toLowerCase();
+
+  // Pillar D is advice, not a verifiable deal
+  if (pillar === "D") {
+    return {
+      label: "partially-verified",
+      note: "Savings strategy from a web source — advice quality varies. Read the full article for details.",
+    };
+  }
+
+  // Check for strong evidence: promo code + savings amount + offer type
+  const hasPromoCode = !!promoCode;
+  const hasDollarSavings = savings.confidence === "high";
+  const hasPercentOff = savings.confidence === "medium";
+  const hasOfferType = !!offerType;
+  const hasExpiration = !!expirationDate;
+
+  // Is this a coupon/deal aggregator page? (RetailMeNot, Slickdeals, etc.)
+  const isAggregator = /retailmenot|slickdeals|couponfollow|coupons\.com|dealnews|bradsdeals|groupon|cashbackmonitor/.test(
+    result.url.toLowerCase(),
+  );
+
+  // Strong evidence: has promo code + dollar savings + offer type
+  if (hasPromoCode && hasDollarSavings && hasOfferType) {
+    let note = "Specific promo code, savings amount, and offer type found in source.";
+    if (hasExpiration) {
+      note += ` Expires ${expirationDate}.`;
+    }
+    note += " Verify the code works at checkout before purchasing.";
+    return { label: "verified", note };
+  }
+
+  // Has promo code + some offer type (but no exact dollar amount)
+  if (hasPromoCode && hasOfferType) {
+    let note = "Promo code and offer type found in source, but exact savings could not be confirmed.";
+    if (hasExpiration) {
+      note += ` Expires ${expirationDate}.`;
+    }
+    note += " Test the code at checkout to confirm the discount.";
+    return { label: "partially-verified", note };
+  }
+
+  // Has dollar savings + offer type (but no promo code)
+  if (hasDollarSavings && hasOfferType) {
+    let note = `Specific savings amount and offer type found in source${isAggregator ? " (deal aggregator site)" : ""}.`;
+    if (hasExpiration) {
+      note += ` Expires ${expirationDate}.`;
+    } else {
+      note += " No expiration date found — the offer may have expired.";
+    }
+    note += " Click through to confirm the deal is still active.";
+    return { label: "verified", note };
+  }
+
+  // Has percent off + offer type
+  if (hasPercentOff && hasOfferType) {
+    let note = `Percentage discount found in source${isAggregator ? " (deal aggregator site)" : ""}.`;
+    if (hasExpiration) {
+      note += ` Expires ${expirationDate}.`;
+    } else {
+      note += " No expiration date found — the offer may have expired.";
+    }
+    note += " Click through to confirm the deal is still active and check final pricing.";
+    return { label: "partially-verified", note };
+  }
+
+  // Has offer type but no specific savings
+  if (hasOfferType) {
+    let note = `Offer found${isAggregator ? " on deal aggregator site" : ""}, but specific savings details could not be extracted from the source.`;
+    if (hasExpiration) {
+      note += ` Expires ${expirationDate}.`;
+    }
+    note += " Click through to check current pricing and offer details.";
+    return { label: "partially-verified", note };
+  }
+
+  // No specific offer details found at all
+  if (contentLower.includes("deal") || contentLower.includes("offer") || contentLower.includes("discount")) {
+    return {
+      label: "unverified",
+      note: "Page mentions deals or offers but no specific deal details could be extracted. Check the source link to see if a current offer is available.",
+    };
+  }
+
+  return {
+    label: "unverified",
+    note: "No specific deal details found in the source content. This may be a general information page rather than an active offer. Check the link to verify.",
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Relevance filtering — improved to filter out non-deal pages
+// ---------------------------------------------------------------------------
+
+function isRelevant(result: TavilyResult, term: string, pillar: string): boolean {
+  const text = `${result.title} ${result.content}`.toLowerCase();
+  const queryWords = term.toLowerCase().split(/\s+/).filter((w) => w.length > 2);
+  const matchedWords = queryWords.filter((w) => text.includes(w));
+
+  // Require at least one significant query word to appear in the result
+  if (matchedWords.length === 0 && queryWords.length > 0) return false;
+
+  // Filter out obvious junk pages
+  const junkPatterns = [
+    /404|not found|page not found|access denied|suspended domain/i,
+    /pinterest|facebook\.com\/(posts|photos)/i,
+    /login|sign\s*in\s*to\s*(?:continue|view)/i,
+    /are\s+you\s+a\s+robot|captcha/i,
+  ];
+  for (const pattern of junkPatterns) {
+    if (pattern.test(result.title) || pattern.test(result.url)) return false;
+  }
+
+  // For deal pillars (A, B, C), filter out pages with no deal-related terms
+  if (pillar !== "D") {
+    const dealTerms = /deal|offer|discount|sale|save|special|coupon|promo|rebate|clearance|bogo|cashback|cash\s*back|off\b/i;
+    if (!dealTerms.test(text)) return false;
+  }
+
+  // Filter out pages that are just navigation or category pages with no content
+  if ((result.content || "").trim().length < 50) return false;
+
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Deduplication — filter out offers with the same URL or very similar titles
+// ---------------------------------------------------------------------------
+
+function deduplicateDeals(deals: DealResult[]): DealResult[] {
+  const seen = new Set<string>();
+  const result: DealResult[] = [];
+
+  for (const deal of deals) {
+    // Deduplicate by normalized URL
+    const normalizedUrl = deal.sourceUrl.replace(/\/$/, "").toLowerCase();
+    if (seen.has(normalizedUrl)) continue;
+
+    // Deduplicate by similar business name (first 30 chars, case-insensitive)
+    const nameKey = deal.businessName.substring(0, 30).toLowerCase().trim();
+    if (seen.has(nameKey)) continue;
+
+    seen.add(normalizedUrl);
+    seen.add(nameKey);
+    result.push(deal);
+  }
+
+  return result;
+}
+
+// ---------------------------------------------------------------------------
+// Step building — deal-specific
+// ---------------------------------------------------------------------------
+
+function buildSteps(
+  result: TavilyResult,
+  promoCode: string | undefined,
+  pillarLabel: string,
+  offerType?: string,
+): string[] {
+  const hostname = extractHostname(result.url);
+  const steps: string[] = [];
+
+  if (pillarLabel === "Strategic Savings Advice") {
+    steps.push(`Read the full guide on ${hostname} for detailed savings strategies.`);
+    steps.push("Compare prices across multiple retailers before making a purchase.");
+    steps.push("Check if your preferred store offers price matching with competitors.");
+    return steps;
+  }
+
+  steps.push(`Click the source link to visit ${hostname} and review the offer.`);
+
+  if (offerType === "Rebate") {
+    steps.push("Check the rebate eligibility requirements and purchase window.");
+    steps.push("Complete your purchase and save the receipt.");
+    steps.push("Submit the rebate form online or by mail within the required timeframe.");
+  } else if (offerType === "Loyalty Reward") {
+    steps.push("Sign up for the store's loyalty or rewards program if you haven't already.");
+    steps.push("Check if the offer requires a minimum purchase or specific item.");
+    steps.push("Complete your purchase using your loyalty account to earn the bonus.");
+  } else if (promoCode) {
+    steps.push(`Add your items to the cart and proceed to checkout.`);
+    steps.push(`Enter promo code ${promoCode} in the discount or promo code field.`);
+    steps.push("Verify the discount is applied before completing your purchase.");
+  } else if (offerType === "BOGO") {
+    steps.push("Add two qualifying items to your cart.");
+    steps.push("The discount should apply automatically at checkout — verify before completing.");
+  } else {
+    steps.push("Review the offer details and check if it's still active.");
+    steps.push("Follow the on-site instructions to redeem the deal.");
+    steps.push("Confirm the discount or offer is applied before completing your purchase.");
+  }
+
+  return steps;
+}
+
+// ---------------------------------------------------------------------------
+// Main deal extraction
+// ---------------------------------------------------------------------------
+
+function extractDealFromResult(
+  result: TavilyResult,
+  pillar: string,
+  pillarLabel: string,
+  index: number,
+  zipCode?: string,
+  favoriteStores?: string[],
+): DealResult | null {
+  if (!result.title || !result.url) return null;
+
+  const content = result.content || "";
+  const hostname = extractHostname(result.url);
+  const savings = extractSavings(content);
+  const promoCode = extractPromoCode(content);
+  const offerType = detectOfferType(content);
+  const expirationDate = extractExpirationDate(content);
+  const merchant = extractMerchant(result, hostname);
+  const location = detectLocation(result, pillar, zipCode, favoriteStores);
+  const verification = assessVerification(
+    result,
+    savings,
+    promoCode,
+    expirationDate,
+    offerType,
+    pillar,
+  );
+
+  return {
+    id: `deal-${pillar}-${index}`,
+    pillar,
+    pillarLabel,
+    businessName: cleanTitle(result.title),
+    merchant,
+    description: truncateDescription(content) || result.title,
+    estimatedSavings: savings.amount,
+    savingsNote: savings.note,
+    savingsConfidence: savings.confidence,
+    promoCode,
+    destinationUrl: result.url,
+    sourceUrl: result.url,
+    sourceName: hostname,
+    steps: buildSteps(result, promoCode, pillarLabel, offerType),
+    isLocal: location.isLocal,
+    distance: location.distance,
+    locationLabel: location.label,
+    locationNote: location.note,
+    verificationLabel: verification.label,
+    verificationNote: verification.note,
+    expirationDate,
+    offerType,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Per-pillar search
+// ---------------------------------------------------------------------------
+
+async function searchPillar(
+  tavilyKey: string,
+  pillarConfig: (typeof PILLAR_CONFIG)[number],
+  term: string,
+  location: string,
+  stores: string,
+  zipCode?: string,
+  favoriteStores?: string[],
+): Promise<DealResult[]> {
+  const searchQuery = pillarConfig.query(term, location, stores);
+
+  const response = await fetch("https://api.tavily.com/search", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      api_key: tavilyKey,
+      query: searchQuery,
+      search_depth: "advanced",
+      max_results: 5,
+      include_answer: true,
+    }),
+  });
+
+  if (!response.ok) {
+    throw new Error(`Search service error: ${response.status}`);
+  }
+
+  const data = (await response.json()) as TavilyResponse;
+  const deals: DealResult[] = [];
+
+  for (let i = 0; i < (data.results || []).length; i++) {
+    if (!isRelevant(data.results[i], term, pillarConfig.pillar)) continue;
+    const deal = extractDealFromResult(
+      data.results[i],
+      pillarConfig.pillar,
+      pillarConfig.label,
+      i,
+      zipCode,
+      favoriteStores,
+    );
+    if (deal) deals.push(deal);
+  }
+
+  return deals;
+}
+
+// ---------------------------------------------------------------------------
+// Server handler
+// ---------------------------------------------------------------------------
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") {
+    return new Response(null, { status: 200, headers: corsHeaders });
+  }
+
+  try {
+    const { query, zipCode, favoriteStores } = (await req.json()) as SearchRequest;
+
+    if (!query || !query.trim()) {
+      return new Response(
+        JSON.stringify({ error: "Please enter what you're shopping for." }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+
+    const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
+    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+    const supabase = createClient(supabaseUrl, serviceRoleKey);
+    const { data: secretRow, error: secretError } = await supabase
+      .from("api_secrets")
+      .select("api_key")
+      .eq("service", "tavily")
+      .maybeSingle();
+
+    if (secretError || !secretRow) {
+      return new Response(
+        JSON.stringify({ error: "Search is temporarily unavailable. Please try again later." }),
+        { status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+    const tavilyKey = secretRow.api_key;
+
+    const term = query.trim();
+    const location = zipCode ? `near zip code ${zipCode}` : "near me";
+    const stores =
+      favoriteStores && favoriteStores.length > 0
+        ? ` at ${favoriteStores.join(", ")}`
+        : "";
+
+    const pillarResults = await Promise.allSettled(
+      PILLAR_CONFIG.map((pc) =>
+        searchPillar(tavilyKey, pc, term, location, stores, zipCode, favoriteStores),
+      ),
+    );
+
+    const allDeals: DealResult[] = [];
+    let allFailed = true;
+    for (const result of pillarResults) {
+      if (result.status === "fulfilled") {
+        allFailed = false;
+        allDeals.push(...result.value);
+      }
+    }
+
+    if (allFailed) {
+      return new Response(
+        JSON.stringify({
+          error: "Search is temporarily unavailable. Please try again in a moment.",
+        }),
+        { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+
+    // Deduplicate across all pillars
+    const dedupedDeals = deduplicateDeals(allDeals);
+
+    // Sort: verified deals with savings first, then partially-verified, then unverified
+    const verificationOrder: Record<VerificationLabel, number> = {
+      verified: 0,
+      "partially-verified": 1,
+      unverified: 2,
+    };
+    dedupedDeals.sort((a, b) => {
+      const va = verificationOrder[a.verificationLabel];
+      const vb = verificationOrder[b.verificationLabel];
+      if (va !== vb) return va - vb;
+      if (a.estimatedSavings != null && b.estimatedSavings != null) {
+        return b.estimatedSavings - a.estimatedSavings;
+      }
+      if (a.estimatedSavings != null) return -1;
+      if (b.estimatedSavings != null) return 1;
+      return 0;
+    });
+
+    const pillarsWithResults = PILLAR_CONFIG.filter((pc) =>
+      dedupedDeals.some((d) => d.pillar === pc.pillar),
+    );
+
+    const dealsWithSavings = dedupedDeals.filter((d) => d.estimatedSavings != null);
+    const totalSavings = dealsWithSavings.reduce((sum, d) => sum + (d.estimatedSavings || 0), 0);
+    const verifiedCount = dedupedDeals.filter((d) => d.verificationLabel === "verified").length;
+
+    let summary: string;
+    if (dedupedDeals.length === 0) {
+      summary = `Toby searched across all 4 savings pillars for "${term}" but couldn't find any active deals or offers right now. Try a more specific search term, or check back later as new deals appear regularly.`;
+    } else if (dealsWithSavings.length > 0) {
+      summary = `Toby found ${dedupedDeals.length} result${dedupedDeals.length === 1 ? "" : "s"} for "${term}" across ${pillarsWithResults.length} savings categor${pillarsWithResults.length === 1 ? "y" : "ies"}. ${dealsWithSavings.length} include specific savings amounts totaling $${totalSavings.toFixed(2)}${verifiedCount > 0 ? `, and ${verifiedCount} have verified offer details` : ""}. Always verify offers are still active before purchasing.`;
+    } else {
+      summary = `Toby found ${dedupedDeals.length} result${dedupedDeals.length === 1 ? "" : "s"} for "${term}" across ${pillarsWithResults.length} savings categor${pillarsWithResults.length === 1 ? "y" : "ies"}. No specific dollar savings amounts were found in the sources — click through to each link to check current pricing and offers. Always verify deals are still active before purchasing.`;
+    }
+
+    const searchQueries: Record<string, string> = {};
+    for (const pc of PILLAR_CONFIG) {
+      searchQueries[pc.pillar] = pc.query(term, location, stores);
+    }
+
+    return new Response(
+      JSON.stringify({
+        query: term,
+        summary,
+        deals: dedupedDeals,
+        searchQueries,
+      }),
+      { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+    );
+  } catch (err) {
+    return new Response(
+      JSON.stringify({ error: "Something went wrong during search. Please try again." }),
+      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+    );
+  }
+});
