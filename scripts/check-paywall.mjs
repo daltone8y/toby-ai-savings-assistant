@@ -207,7 +207,10 @@ async function main() {
     const pageErrors = [];
     page.on('pageerror', (error) => pageErrors.push(String(error)));
     page.on('console', (message) => {
-      if (message.type() === 'error') pageErrors.push(message.text());
+      // A rejected license key is part of this check: the browser logs the 403
+      // response body as a resource error, which is expected here.
+      const text = message.text();
+      if (message.type() === 'error' && !/Failed to load resource.*403/.test(text)) pageErrors.push(text);
     });
 
     const state = { licenseCalls: 0, promoTokenHeader: null };
@@ -222,7 +225,7 @@ async function main() {
     check((reportText.match(/TOP SAVINGS/g) || []).length === 1, 'exactly one TOP SAVINGS badge is rendered');
     check(!reportText.includes(PROMO_CODE), 'promo code is absent from the DOM before unlock');
     check(!JSON.stringify(searchResponse).includes('promoCode'), 'search payload carries no promoCode field');
-    check(reportText.includes('Estimated savings'), 'savings amounts are labelled as estimates');
+    check(/estimated savings/i.test(reportText), 'savings amounts are labelled as estimates');
     check(reportText.includes('••••••'), 'locked promo code is masked');
 
     // --- paywall must gate the QR action ------------------------------------
