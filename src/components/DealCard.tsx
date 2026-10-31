@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   QrCode,
   Mail,
@@ -13,12 +13,14 @@ import {
   ShieldCheck,
   ShieldAlert,
   ShieldQuestion,
-  Clock,
   Store,
   Calendar,
+  LoaderCircle,
+  AlertCircle,
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import type { Deal, PaywallTrigger, Confidence, LocationLabel, VerificationLabel } from '@/types';
+import { fetchPromoCode } from '@/utils/unlock';
 
 const PILLAR_ICONS: Record<string, typeof Tag> = {
   A: Tag,
@@ -55,20 +57,60 @@ const VERIFICATION_STYLES: Record<VerificationLabel, { label: string; icon: type
 
 interface DealCardProps {
   deal: Deal;
-  rank: number;
+  /** True for the single highest-savings deal across the whole result set. */
+  isTopDeal: boolean;
+  /** True once the visitor holds an active lifetime pass. */
+  unlocked: boolean;
+  /** Trigger that was just unlocked, so its action can run automatically. */
+  pendingTrigger: PaywallTrigger | null;
   onPaywall: (trigger: PaywallTrigger) => void;
+  /** Clears the pending trigger once the unlocked action has run. */
+  onActionComplete: () => void;
 }
 
-export function DealCard({ deal, rank, onPaywall }: DealCardProps) {
+function buildEmailHref(deal: Deal, promoCode: string | null): string {
+  const body = [
+    `${deal.businessName} (${deal.pillarLabel})`,
+    '',
+    deal.description,
+    deal.estimatedSavings != null
+      ? `Estimated savings: $${deal.estimatedSavings.toFixed(2)} (verify with the merchant)`
+      : '',
+    promoCode ? `Promo code: ${promoCode}` : '',
+    deal.expirationDate ? `Expiration: ${deal.expirationDate}` : '',
+    '',
+    'How to redeem:',
+    ...deal.steps.map((step, index) => `${index + 1}. ${step}`),
+    '',
+    `Deal link: ${deal.destinationUrl}`,
+    '',
+    'Found with Toby. Always verify the offer is still active before purchasing.',
+  ]
+    .filter((line) => line !== '')
+    .join('\n');
+
+  return `mailto:?subject=${encodeURIComponent(`Toby found: ${deal.businessName}`)}&body=${encodeURIComponent(body)}`;
+}
+
+export function DealCard({
+  deal,
+  isTopDeal,
+  unlocked,
+  pendingTrigger,
+  onPaywall,
+  onActionComplete,
+}: DealCardProps) {
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [showQR, setShowQR] = useState(false);
   const [showSteps, setShowSteps] = useState(false);
-  const [promoRevealed, setPromoRevealed] = useState(false);
+  const [promoCode, setPromoCode] = useState<string | null>(null);
+  const [promoBusy, setPromoBusy] = useState(false);
   const [emailSent, setEmailSent] = useState(false);
   const [generatingQR, setGeneratingQR] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const handledTrigger = useRef<string | null>(null);
 
   const PillarIcon = PILLAR_ICONS[deal.pillar] ?? Zap;
-  const isTopDeal = rank === 0;
   const hasSavingsAmount = deal.estimatedSavings != null && deal.estimatedSavings > 0;
   const conf = CONFIDENCE_STYLES[deal.savingsConfidence];
   const ConfIcon = conf.icon;
@@ -78,50 +120,98 @@ export function DealCard({ deal, rank, onPaywall }: DealCardProps) {
   const VerifIcon = verif.icon;
   const isExpired = deal.expirationDate?.includes('may be expired');
 
-  const handleGenerateQR = async () => {
-    if (qrDataUrl) {
-      setShowQR(!showQR);
+  const fulfillAction = useCallback(
+    async (type: PaywallTrigger['type']) => {
+      setActionError(null);
+
+      if (type === 'qr') {
+        if (qrDataUrl) {
+          setShowQR(true);
+          return;
+        }
+        setGeneratingQR(true);
+        try {
+          const dataUrl = await QRCode.toDataURL(deal.destinationUrl, {
+            width: 256,
+            margin: 2,
+            color: { dark: '#0f172a', light: '#ffffff' },
+          });
+          setQrDataUrl(dataUrl);
+          setShowQR(true);
+        } catch {
+          setActionError('Could not generate the QR code. Please try again.');
+        } finally {
+          setGeneratingQR(false);
+        }
+        return;
+      }
+
+      if (type === 'promo') {
+        if (promoCode) return;
+        if (!deal.promoRef) {
+          setActionError('No promo code was found for this deal — use the deal link instead.');
+          return;
+        }
+        setPromoBusy(true);
+        try {
+          setPromoCode(await fetchPromoCode(deal.promoRef));
+        } catch (err) {
+          setActionError(err instanceof Error ? err.message : 'Could not reveal the promo code.');
+        } finally {
+          setPromoBusy(false);
+        }
+        return;
+      }
+
+      window.location.href = buildEmailHref(deal, promoCode);
+      setEmailSent(true);
+    },
+    [deal, qrDataUrl, promoCode],
+  );
+
+  // Run the action the visitor was attempting as soon as unlocking succeeds.
+  useEffect(() => {
+    if (!unlocked || !pendingTrigger || pendingTrigger.dealId !== deal.id) return;
+    const key = `${pendingTrigger.type}:${pendingTrigger.dealId}:${pendingTrigger.nonce ?? 0}`;
+    if (handledTrigger.current === key) return;
+    handledTrigger.current = key;
+    void fulfillAction(pendingTrigger.type).finally(onActionComplete);
+  }, [unlocked, pendingTrigger, deal.id, fulfillAction, onActionComplete]);
+
+  const requestOrRun = (type: PaywallTrigger['type']) => {
+    if (!unlocked) {
+      onPaywall({ type, dealId: deal.id });
       return;
     }
-    onPaywall({ type: 'qr', dealId: deal.id });
+    void fulfillAction(type);
+  };
+
+  const handleGenerateQR = () => {
+    if (qrDataUrl) {
+      setShowQR((value) => !value);
+      return;
+    }
+    requestOrRun('qr');
   };
 
   const handleRevealPromo = () => {
-    if (promoRevealed) return;
-    onPaywall({ type: 'promo', dealId: deal.id });
+    if (promoCode) return;
+    requestOrRun('promo');
   };
 
   const handleEmailDeal = () => {
-    if (emailSent) return;
-    onPaywall({ type: 'email', dealId: deal.id });
-  };
-
-  const fulfillAction = (type: PaywallTrigger['type']) => {
-    if (type === 'qr') {
-      setGeneratingQR(true);
-      QRCode.toDataURL(deal.destinationUrl, {
-        width: 256,
-        margin: 2,
-        color: { dark: '#0f172a', light: '#ffffff' },
-      })
-        .then((url) => {
-          setQrDataUrl(url);
-          setShowQR(true);
-          setGeneratingQR(false);
-        })
-        .catch(() => setGeneratingQR(false));
-    } else if (type === 'promo') {
-      setPromoRevealed(true);
-    } else if (type === 'email') {
-      setEmailSent(true);
+    if (emailSent) {
+      setEmailSent(false);
+      return;
     }
+    requestOrRun('email');
   };
 
   return (
     <div
-      className={`relative rounded-2xl border bg-gradient-to-br ${PILLAR_COLORS[deal.pillar]} bg-slate-900/80 overflow-hidden transition-all duration-300 hover:scale-[1.01] ${isTopDeal && hasSavingsAmount ? 'ring-2 ring-emerald-500/50' : ''}`}
+      className={`relative rounded-2xl border bg-gradient-to-br ${PILLAR_COLORS[deal.pillar]} bg-slate-900/80 overflow-hidden transition-all duration-300 hover:scale-[1.01] ${isTopDeal ? 'ring-2 ring-emerald-500/50' : ''}`}
     >
-      {isTopDeal && hasSavingsAmount && (
+      {isTopDeal && (
         <div className="absolute top-0 right-0 bg-emerald-500 text-slate-900 text-xs font-bold px-3 py-1 rounded-bl-lg">
           TOP SAVINGS
         </div>
@@ -170,7 +260,7 @@ export function DealCard({ deal, rank, onPaywall }: DealCardProps) {
         {/* Savings amount — only show when we have a real number */}
         {hasSavingsAmount && (
           <div className="flex items-baseline gap-2 mb-3">
-            <span className="text-xs text-slate-400 uppercase tracking-wider">Potential savings</span>
+            <span className="text-xs text-slate-400 uppercase tracking-wider">Estimated savings</span>
             <span className="text-2xl sm:text-3xl font-bold text-emerald-400">
               ${deal.estimatedSavings!.toFixed(2)}
             </span>
@@ -188,6 +278,11 @@ export function DealCard({ deal, rank, onPaywall }: DealCardProps) {
           <div className={`inline-flex items-center gap-1.5 text-xs font-medium border rounded-full px-2.5 py-1 ${verif.className}`}>
             <VerifIcon className="w-3.5 h-3.5" />
             {verif.label}
+          </div>
+          {/* Confidence badge */}
+          <div className={`inline-flex items-center gap-1.5 text-xs font-medium border rounded-full px-2.5 py-1 ${conf.className}`}>
+            <ConfIcon className="w-3.5 h-3.5" />
+            {conf.label}
           </div>
           {/* Expiration date */}
           {deal.expirationDate && (
@@ -222,30 +317,45 @@ export function DealCard({ deal, rank, onPaywall }: DealCardProps) {
         {/* Description */}
         <p className="text-sm text-slate-300 leading-relaxed mb-4">{deal.description}</p>
 
-        {/* Promo code */}
-        {deal.promoCode && (
+        {/* Promo code — the real code never reaches the browser until unlocked */}
+        {(deal.hasPromo || promoCode) && (
           <div className="mb-4">
             <div className="flex items-center gap-2 bg-slate-950/60 border border-dashed border-slate-700 rounded-lg p-3">
               <span className="text-xs text-slate-500 font-medium">CODE:</span>
-              {promoRevealed ? (
+              {promoCode ? (
                 <span className="font-mono text-base font-bold text-emerald-400 tracking-wider">
-                  {deal.promoCode}
+                  {promoCode}
                 </span>
               ) : (
                 <>
-                  <span className="font-mono text-base font-bold text-slate-600 tracking-wider blur-sm select-none">
-                    {deal.promoCode}
+                  <span
+                    aria-hidden="true"
+                    className="font-mono text-base font-bold text-slate-600 tracking-wider select-none"
+                  >
+                    ••••••
                   </span>
                   <button
                     onClick={handleRevealPromo}
-                    className="ml-auto flex items-center gap-1.5 text-xs font-medium text-emerald-400 hover:text-emerald-300 transition-colors"
+                    disabled={promoBusy}
+                    className="ml-auto flex items-center gap-1.5 text-xs font-medium text-emerald-400 hover:text-emerald-300 disabled:opacity-60 transition-colors"
                   >
-                    <Lock className="w-3.5 h-3.5" />
-                    Reveal Code
+                    {promoBusy ? (
+                      <LoaderCircle className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Lock className="w-3.5 h-3.5" />
+                    )}
+                    {promoBusy ? 'Revealing…' : 'Reveal Code'}
                   </button>
                 </>
               )}
             </div>
+          </div>
+        )}
+
+        {actionError && (
+          <div className="flex items-start gap-2 mb-3 bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2">
+            <AlertCircle className="w-4 h-4 text-red-400 flex-shrink-0 mt-0.5" />
+            <p className="text-xs text-red-300 leading-relaxed">{actionError}</p>
           </div>
         )}
 
