@@ -18,7 +18,15 @@ export interface Deal {
   estimatedSavings?: number;
   savingsNote?: string;
   savingsConfidence: Confidence;
+  /**
+   * Never populated by the search endpoint. The promo code is only released by
+   * the unlock-deal edge function after the caller proves entitlement.
+   */
   promoCode?: string;
+  /** True when the source content contained a promo code. */
+  hasPromo?: boolean;
+  /** Opaque handle the client exchanges for the real code after unlocking. */
+  promoRef?: string;
   destinationUrl: string;
   sourceUrl: string;
   sourceName: string;
@@ -49,4 +57,6 @@ export interface UserSettings {
 export interface PaywallTrigger {
   type: 'qr' | 'promo' | 'email';
   dealId: string;
+  /** Distinguishes repeated requests for the same deal/action pair. */
+  nonce?: number;
 }
