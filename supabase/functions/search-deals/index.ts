@@ -1,7 +1,7 @@
 import type { Confidence } from "../_shared/extraction.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { jsonResponse, resolveCors } from "../_shared/cors.ts";
-import { sealJson, getUnlockSecret } from "../_shared/crypto.ts";
+import { sealJson, getUnlockSecret, type SecretStore } from "../_shared/crypto.ts";
 import { clientIp, consumeRateLimit } from "../_shared/rateLimit.ts";
 import { extractExpirationDate, extractSavings } from "../_shared/extraction.ts";
 
