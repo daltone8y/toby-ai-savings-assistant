@@ -102,6 +102,17 @@ function cleanTitle(title: string): string {
     .substring(0, 80);
 }
 
+/** Deterministic id so the same offer keeps its identity between searches. */
+function dealFingerprint(url: string, title: string): string {
+  const input = `${url.toLowerCase()}::${title.toLowerCase()}`;
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return `${hash.toString(16)}`;
+}
+
 function truncateDescription(text: string, maxLen = 240): string {
   const clean = text.replace(/\s+/g, " ").trim();
   if (clean.length <= maxLen) return clean;
@@ -637,23 +648,57 @@ async function searchPillar(
 // ---------------------------------------------------------------------------
 
 Deno.serve(async (req: Request) => {
+  const cors = resolveCors(req);
+
   if (req.method === "OPTIONS") {
-    return new Response(null, { status: 200, headers: corsHeaders });
+    return new Response(null, { status: 204, headers: cors });
+  }
+
+  if (req.method !== "POST") {
+    return jsonResponse({ error: "Method not allowed." }, 405, cors);
+  }
+
+  // Browser callers cross the allowlist above; plain HTTP callers still have to
+  // present the project's JWT (the anon key) because verify_jwt is on.
+  const origin = req.headers.get("Origin");
+  if (origin && !cors["Access-Control-Allow-Origin"]) {
+    return jsonResponse({ error: "Origin not allowed." }, 403, cors);
+  }
+
+  const authorization = req.headers.get("Authorization") || "";
+  if (!/^Bearer\s+\S+$/i.test(authorization)) {
+    return jsonResponse({ error: "Authentication required." }, 401, cors);
   }
 
   try {
     const { query, zipCode, favoriteStores } = (await req.json()) as SearchRequest;
 
     if (!query || !query.trim()) {
-      return new Response(
-        JSON.stringify({ error: "Please enter what you're shopping for." }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
-      );
+      return jsonResponse({ error: "Please enter what you're shopping for." }, 400, cors);
+    }
+    if (query.length > 200) {
+      return jsonResponse({ error: "That search is too long. Please shorten it." }, 400, cors);
     }
 
     const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
     const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
     const supabase = createClient(supabaseUrl, serviceRoleKey);
+
+    const allowed = await consumeRateLimit(
+      supabase,
+      `search:${clientIp(req)}`,
+      15,
+      5 * 60,
+    );
+    if (!allowed) {
+      return jsonResponse(
+        { error: "Too many searches in a row. Please wait a few minutes and try again." },
+        429,
+        cors,
+      );
+    }
+
+    const secret = await getUnlockSecret(supabase);
     const { data: secretRow, error: secretError } = await supabase
       .from("api_secrets")
       .select("api_key")
@@ -661,9 +706,10 @@ Deno.serve(async (req: Request) => {
       .maybeSingle();
 
     if (secretError || !secretRow) {
-      return new Response(
-        JSON.stringify({ error: "Search is temporarily unavailable. Please try again later." }),
-        { status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      return jsonResponse(
+        { error: "Search is temporarily unavailable. Please try again later." },
+        503,
+        cors,
       );
     }
     const tavilyKey = secretRow.api_key;
@@ -677,7 +723,7 @@ Deno.serve(async (req: Request) => {
 
     const pillarResults = await Promise.allSettled(
       PILLAR_CONFIG.map((pc) =>
-        searchPillar(tavilyKey, pc, term, location, stores, zipCode, favoriteStores),
+        searchPillar(tavilyKey, pc, term, location, stores, secret, zipCode, favoriteStores),
       ),
     );
 
@@ -691,11 +737,10 @@ Deno.serve(async (req: Request) => {
     }
 
     if (allFailed) {
-      return new Response(
-        JSON.stringify({
-          error: "Search is temporarily unavailable. Please try again in a moment.",
-        }),
-        { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      return jsonResponse(
+        { error: "Search is temporarily unavailable. Please try again in a moment." },
+        502,
+        cors,
       );
     }
 
@@ -742,19 +787,17 @@ Deno.serve(async (req: Request) => {
       searchQueries[pc.pillar] = pc.query(term, location, stores);
     }
 
-    return new Response(
-      JSON.stringify({
-        query: term,
-        summary,
-        deals: dedupedDeals,
-        searchQueries,
-      }),
-      { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+    return jsonResponse(
+      { query: term, summary, deals: dedupedDeals, searchQueries },
+      200,
+      cors,
     );
   } catch (err) {
-    return new Response(
-      JSON.stringify({ error: "Something went wrong during search. Please try again." }),
-      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+    console.error("search failed", err instanceof Error ? err.message : "unknown error");
+    return jsonResponse(
+      { error: "Something went wrong during search. Please try again." },
+      500,
+      cors,
     );
   }
 });
