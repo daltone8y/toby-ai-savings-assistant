@@ -1,10 +1,9 @@
+import type { Confidence } from "../_shared/extraction.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
-
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Client-Info, Apikey",
-};
+import { jsonResponse, resolveCors } from "../_shared/cors.ts";
+import { sealJson, getUnlockSecret } from "../_shared/crypto.ts";
+import { clientIp, consumeRateLimit } from "../_shared/rateLimit.ts";
+import { extractExpirationDate, extractSavings } from "../_shared/extraction.ts";
 
 interface SearchRequest {
   query: string;
@@ -24,7 +23,6 @@ interface TavilyResponse {
   answer?: string;
 }
 
-type Confidence = "high" | "medium" | "low";
 type LocationLabel = "local" | "national" | "store-specific" | "unverified";
 type VerificationLabel = "verified" | "partially-verified" | "unverified";
 
@@ -38,7 +36,10 @@ interface DealResult {
   estimatedSavings?: number;
   savingsNote?: string;
   savingsConfidence: Confidence;
-  promoCode?: string;
+  /** True when the source content contained a promo code. */
+  hasPromo: boolean;
+  /** Sealed handle the client exchanges for the real code after unlocking. */
+  promoRef?: string;
   destinationUrl: string;
   sourceUrl: string;
   sourceName: string;
@@ -58,7 +59,7 @@ const PILLAR_CONFIG = [
     pillar: "A",
     label: "Coupons & Cash-Back",
     query: (term: string, location: string, stores: string) =>
-      `${term} coupon code promo code discount ${stores} 2025`,
+      `${term} coupon code promo code discount ${stores} ${new Date().getUTCFullYear()}`,
   },
   {
     pillar: "B",
@@ -168,110 +169,6 @@ function detectOfferType(content: string): string | undefined {
   if (/\$\d+\s*off|save\s*\$/.test(lower)) return "Dollar Off";
   if (/price\s*match/.test(lower)) return "Price Match";
   return undefined;
-}
-
-// ---------------------------------------------------------------------------
-// Expiration date extraction
-// ---------------------------------------------------------------------------
-
-function extractExpirationDate(content: string): string | undefined {
-  const patterns = [
-    /expir(?:e[sd]?|ation)[:\s]+(\w+\s+\d{1,2},?\s*\d{0,4})/i,
-    /valid\s+(?:through|until|till)[:\s]+(\w+\s+\d{1,2},?\s*\d{0,4})/i,
-    /ends?\s+(?:on\s+)?(\w+\s+\d{1,2},?\s*\d{0,4})/i,
-    /through\s+(\w+\s+\d{1,2},?\s*\d{0,4})/i,
-    /(\d{1,2}\/\d{1,2}\/\d{2,4})\s*(?:expiration|expiry|valid\s+until)/i,
-  ];
-
-  for (const pattern of patterns) {
-    const match = content.match(pattern);
-    if (match) {
-      const dateStr = match[1].trim();
-      // Check if the date is in the past
-      const parsed = new Date(dateStr);
-      if (!isNaN(parsed.getTime())) {
-        const now = new Date();
-        if (parsed < now) {
-          return `${dateStr} (may be expired)`;
-        }
-        return dateStr;
-      }
-      return dateStr;
-    }
-  }
-
-  return undefined;
-}
-
-// ---------------------------------------------------------------------------
-// Savings extraction — improved with more patterns
-// ---------------------------------------------------------------------------
-
-function extractSavings(
-  content: string,
-): { amount?: number; note: string; confidence: Confidence } {
-  // Dollar-off patterns — expanded
-  const dollarOffMatch = content.match(
-    /\$(\d+(?:,\d{3})*(?:\.\d{2})?)\s*(?:off|discount|savings|saved|cashback|cash\s*back|rebate|bonus|credit)/i,
-  );
-  const saveDollarMatch = content.match(
-    /save\s*\$(\d+(?:,\d{3})*(?:\.\d{2})?)/i,
-  );
-  const offDollarMatch = content.match(
-    /\$(\d+(?:,\d{3})*(?:\.\d{2})?)\s*off\b/i,
-  );
-
-  if (dollarOffMatch || saveDollarMatch || offDollarMatch) {
-    const amount = parseFloat((dollarOffMatch || saveDollarMatch || offDollarMatch)![1].replace(/,/g, ""));
-    return {
-      amount,
-      note: "Dollar-amount discount found in source content",
-      confidence: "high",
-    };
-  }
-
-  // Percentage off
-  const percentOffMatch = content.match(/(\d{1,2})%\s*off/i);
-  const savePercentMatch = content.match(/save\s+(\d{1,2})%/i);
-
-  if (percentOffMatch || savePercentMatch) {
-    const pct = parseInt((percentOffMatch || savePercentMatch)![1], 10);
-    return {
-      note: `${pct}% off mentioned in source — final savings depend on your purchase amount`,
-      confidence: "medium",
-    };
-  }
-
-  // BOGO
-  const bogoMatch = content.match(/buy\s+one\s+get\s+one\s+(?:free|50%?\s*off)/i);
-  if (bogoMatch) {
-    return {
-      note: "Buy one get one offer found in source — savings depend on item price",
-      confidence: "medium",
-    };
-  }
-
-  // Free shipping
-  if (/free\s*shipping/i.test(content)) {
-    return {
-      note: "Free shipping offer found in source — shipping savings depend on your order",
-      confidence: "medium",
-    };
-  }
-
-  // Check if content mentions any deal-related terms at all
-  const hasDealTerms = /deal|offer|discount|sale|save|special|coupon|promo|rebate|clearance/i.test(content);
-  if (hasDealTerms) {
-    return {
-      note: "Offer mentioned in source but no specific savings amount was found — click through to verify current pricing",
-      confidence: "low",
-    };
-  }
-
-  return {
-    note: "No specific offer details found in source content — check the link to see if a deal is available",
-    confidence: "low",
-  };
 }
 
 // ---------------------------------------------------------------------------
