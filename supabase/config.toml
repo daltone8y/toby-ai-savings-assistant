@@ -1,2 +1,11 @@
+# Edge function configuration.
+#
+# verify_jwt = true means the Supabase gateway rejects requests that do not
+# carry a valid project JWT (the app sends the anon key) before they reach the
+# handler. Both functions additionally check Authorization themselves.
+
 [functions.search-deals]
-verify_jwt = false
+verify_jwt = true
+
+[functions.unlock-deal]
+verify_jwt = true
