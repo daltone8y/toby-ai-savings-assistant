@@ -7,35 +7,23 @@ const PILLAR_LABELS: Record<Pillar, string> = {
   D: 'Strategic Savings Advice',
 };
 
-export function buildSearchQueries(
-  input: string,
-  settings: UserSettings,
-): Record<Pillar, string> {
-  const term = input.trim();
-  const location = settings.zipCode
-    ? `near zip code ${settings.zipCode}`
-    : 'near me';
-  const stores = settings.favoriteStores.length > 0
-    ? ` at ${settings.favoriteStores.join(', ')}`
-    : '';
-
-  return {
-    A: `${term} coupon code promo code discount ${stores} 2025`,
-    B: `${term} local deals in-store specials ${location}${stores}`,
-    C: `${term} manufacturer rebate loyalty program rewards sign up bonus`,
-    D: `how to save money on ${term} price match negotiation cheaper alternatives`,
-  };
-}
-
 export async function searchDealsLive(
   input: string,
   settings: UserSettings,
 ): Promise<SearchResult> {
-  const apiUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/search-deals`;
-  const response = await fetch(apiUrl, {
+  const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
+  const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+
+  if (!supabaseUrl || !anonKey) {
+    throw new Error(
+      'Live search is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY, then rebuild.',
+    );
+  }
+
+  const response = await fetch(`${supabaseUrl}/functions/v1/search-deals`, {
     method: 'POST',
     headers: {
-      Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}`,
+      Authorization: `Bearer ${anonKey}`,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
@@ -47,6 +35,9 @@ export async function searchDealsLive(
 
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
+    if (response.status === 429) {
+      throw new Error('Too many searches in a row. Please wait a moment and try again.');
+    }
     if (response.status === 503 || response.status === 502) {
       throw new Error('Search is temporarily unavailable. Please try again in a moment.');
     }

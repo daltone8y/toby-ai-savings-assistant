@@ -91,7 +91,10 @@ export function TobyTipJar({ totalSavings }: TobyTipJarProps) {
             <h3 className="text-white font-semibold text-lg">Give Toby a Treat</h3>
           </div>
           <p className="text-sm text-slate-400 leading-relaxed mb-4">
-            Toby found you <span className="text-emerald-400 font-medium">${totalSavings.toFixed(2)}</span> in potential savings!
+            Toby surfaced an estimated <span className="text-emerald-400 font-medium">
+              ${totalSavings.toFixed(2)}
+            </span>{' '}
+            in potential savings — an estimate, not money already saved.
             Toby works for treats, not kibble. If he dug up something good, toss him a treat — totally optional.
           </p>
 
