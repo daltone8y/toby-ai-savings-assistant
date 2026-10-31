@@ -1,6 +1,6 @@
 /**
  * Regression checks for the deal-text extraction helpers used by search-deals.
- * Run with: npx tsx scripts/check-extraction.ts
+ * Run with: npm run check:extraction
  */
 import { extractExpirationDate, extractSavings } from "../supabase/functions/_shared/extraction.ts";
 
@@ -15,45 +15,55 @@ function check(label: string, actual: unknown, expected: unknown) {
 }
 
 // --- savings -------------------------------------------------------------
-check("percent off", extractSavings("Get 20% off your first order"), {
-  estimatedSavings: 20,
-  savingsType: "percent",
-});
-check("100% off parses", extractSavings("Students get 100% off shipping").estimatedSavings, 100);
-check("dollar amount", extractSavings("Save $15 on orders over $50").estimatedSavings, 15);
-check("dollar beats percent", extractSavings("Save $25 on a 10% off bundle").estimatedSavings, 25);
-check("no savings", extractSavings("New store opening downtown this weekend"), {
-  estimatedSavings: null,
-  savingsType: null,
-});
+check("percent off", extractSavings("Get 20% off your first order").amount, undefined);
+if (!/20% off/.test(extractSavings("Get 20% off your first order").note)) {
+  failures++;
+  console.error("FAIL percent-off note did not mention 20%");
+}
+check("dollar amount", extractSavings("Save $15 on orders over $50").amount, 15);
+check("100% off parses", extractSavings("Students get 100% off shipping").note.includes("100%"), true);
+check("dollar beats percent", extractSavings("Save $25 on a 10% off bundle").amount, 25);
+check("thousands separator", extractSavings("Rebate of $1,200 on solar installs").amount, 1200);
+check(
+  "no savings mentions no amount",
+  extractSavings("New store opening downtown this weekend").confidence,
+  "low",
+);
 
 // --- expiry --------------------------------------------------------------
-const soon = new Date();
+const now = new Date();
+const soon = new Date(now.getTime());
 soon.setUTCDate(soon.getUTCDate() + 5);
 
-const yearless = new Date(soon.getTime());
 const months = [
   "January", "February", "March", "April", "May", "June",
   "July", "August", "September", "October", "November", "December",
 ];
-const yearlessText = `Offer valid through ${months[yearless.getUTCMonth()]} ${yearless.getUTCDate()}`;
+const yearlessText = `Offer valid through ${months[soon.getUTCMonth()]} ${soon.getUTCDate()}`;
 
-const parsedYearless = extractExpirationDate(yearlessText);
+const parsedYearless = extractExpirationDate(yearlessText, now);
 if (!parsedYearless) {
   failures++;
   console.error("FAIL yearless date was not parsed");
-} else if (parsedYearless.getUTCFullYear() < new Date().getUTCFullYear()) {
+} else if (!/valid through/i.test(parsedYearless) || /may be expired/i.test(parsedYearless)) {
   failures++;
-  console.error(`FAIL yearless date resolved to the past (${parsedYearless.toISOString()})`);
+  console.error(`FAIL yearless upcoming date was treated as expired: ${parsedYearless}`);
 }
 
-const numeric = extractExpirationDate("Sale ends 12/31/2026");
-check("numeric date", numeric?.toISOString().slice(0, 10), "2026-12-31");
+const staleYearless = extractExpirationDate("Expires December 31", new Date("2026-10-31T00:00:00Z"));
+check("yearless December resolves forward", staleYearless, "Expires December 31");
+
+const oldYearless = extractExpirationDate("Expires January 2", new Date("2026-10-31T00:00:00Z"));
+check("past yearless date is flagged", /may be expired/.test(oldYearless ?? ""), true);
+
+const numeric = extractExpirationDate("Sale ends 12/31/2026", new Date("2026-10-31T00:00:00Z"));
+check("numeric date is kept", numeric?.startsWith("Sale ends 12/31/2026"), true);
+check("numeric date not flagged", /may be expired/.test(numeric ?? ""), false);
 
 const named = extractExpirationDate("Expires October 31, 2026");
-check("named date", named?.toISOString().slice(0, 10), "2026-10-31");
+check("named date kept", named?.startsWith("Expires October 31, 2026"), true);
 
-check("no date", extractExpirationDate("Always low prices every day"), null);
+check("no date", extractExpirationDate("Always low prices every day"), undefined);
 
 if (failures > 0) {
   console.error(`\n${failures} extraction check(s) failed`);
