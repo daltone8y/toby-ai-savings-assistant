@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Settings as SettingsIcon, AlertCircle, RotateCcw, BadgeCheck } from 'lucide-react';
 import { SearchBar } from '@/components/SearchBar';
 import { ResultsDashboard } from '@/components/ResultsDashboard';
@@ -20,20 +20,36 @@ export default function App() {
   const [unlocked, setUnlocked] = useState(() => hasActivePass());
   const [error, setError] = useState<string | null>(null);
   const triggerNonce = useRef(0);
+  const sharedQueryRan = useRef(false);
 
-  const handleSearch = async (query: string) => {
-    setIsLoading(true);
-    setError(null);
-    setResult(null);
-    try {
-      const data = await searchDealsLive(query, settings);
-      setResult(data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
-    } finally {
-      setIsLoading(false);
-    }
-  };
+  // A shared link carries ?q= (and ?zip=) so the recipient lands on the same report.
+  const [sharedQuery] = useState(() => {
+    if (typeof window === 'undefined') return '';
+    return new URLSearchParams(window.location.search).get('q')?.trim() ?? '';
+  });
+
+  const handleSearch = useCallback(
+    async (query: string) => {
+      setIsLoading(true);
+      setError(null);
+      setResult(null);
+      try {
+        const data = await searchDealsLive(query, settings);
+        setResult(data);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [settings],
+  );
+
+  useEffect(() => {
+    if (sharedQueryRan.current || !sharedQuery) return;
+    sharedQueryRan.current = true;
+    void handleSearch(sharedQuery);
+  }, [sharedQuery, handleSearch]);
 
   const handleNewSearch = () => {
     setResult(null);
@@ -89,7 +105,7 @@ export default function App() {
       <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8">
         {/* Search bar — always visible */}
         <div className="mb-6">
-          <SearchBar onSearch={handleSearch} isLoading={isLoading} />
+          <SearchBar onSearch={handleSearch} isLoading={isLoading} initialValue={sharedQuery} />
         </div>
 
         {/* Loading state */}

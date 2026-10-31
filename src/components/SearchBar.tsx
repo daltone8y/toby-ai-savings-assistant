@@ -6,10 +6,12 @@ const SEARCH_PLACEHOLDER = 'What are you shopping for today?';
 interface SearchBarProps {
   onSearch: (query: string) => void;
   isLoading: boolean;
+  /** Pre-fills the field when the page was opened from a shared link. */
+  initialValue?: string;
 }
 
-export function SearchBar({ onSearch, isLoading }: SearchBarProps) {
-  const [value, setValue] = useState('');
+export function SearchBar({ onSearch, isLoading, initialValue = '' }: SearchBarProps) {
+  const [value, setValue] = useState(initialValue);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
