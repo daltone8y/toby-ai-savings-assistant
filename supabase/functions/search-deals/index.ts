@@ -54,29 +54,37 @@ interface DealResult {
   offerType?: string;
 }
 
+interface QueryParts {
+  term: string;
+  location: string;
+  stores: string;
+}
+
+const SEARCH_YEAR = new Date().getUTCFullYear();
+
 const PILLAR_CONFIG = [
   {
     pillar: "A",
     label: "Coupons & Cash-Back",
-    query: (term: string, location: string, stores: string) =>
-      `${term} coupon code promo code discount ${stores} ${new Date().getUTCFullYear()}`,
+    query: ({ term, stores }: QueryParts) =>
+      `${term} coupon code promo code discount ${stores} ${SEARCH_YEAR}`,
   },
   {
     pillar: "B",
     label: "Local Deals & Events",
-    query: (term: string, location: string, stores: string) =>
+    query: ({ term, location, stores }: QueryParts) =>
       `${term} local deals in-store specials ${location}${stores}`,
   },
   {
     pillar: "C",
     label: "Rebates & Loyalty Hacks",
-    query: (term: string, location: string, stores: string) =>
+    query: ({ term }: QueryParts) =>
       `${term} manufacturer rebate loyalty program rewards sign up bonus`,
   },
   {
     pillar: "D",
     label: "Strategic Savings Advice",
-    query: (term: string, location: string, stores: string) =>
+    query: ({ term }: QueryParts) =>
       `how to save money on ${term} price match negotiation cheaper alternatives`,
   },
 ] as const;
@@ -605,7 +613,7 @@ async function searchPillar(
   zipCode?: string,
   favoriteStores?: string[],
 ): Promise<DealResult[]> {
-  const searchQuery = pillarConfig.query(term, location, stores);
+  const searchQuery = pillarConfig.query({ term, location, stores });
 
   const response = await fetch("https://api.tavily.com/search", {
     method: "POST",
@@ -784,7 +792,7 @@ Deno.serve(async (req: Request) => {
 
     const searchQueries: Record<string, string> = {};
     for (const pc of PILLAR_CONFIG) {
-      searchQueries[pc.pillar] = pc.query(term, location, stores);
+      searchQueries[pc.pillar] = pc.query({ term, location, stores });
     }
 
     return jsonResponse(

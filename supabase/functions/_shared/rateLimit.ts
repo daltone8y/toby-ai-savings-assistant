@@ -1,3 +1,5 @@
+import type { SupabaseClientLike } from "./supabase.ts";
+
 /**
  * Server-side rate limiting for the public edge functions.
  *
@@ -17,8 +19,7 @@ export function clientIp(req: Request): string {
  * migration degrades availability rather than taking search down.
  */
 export async function consumeRateLimit(
-  // deno-lint-ignore no-explicit-any
-  supabase: any,
+  supabase: SupabaseClientLike,
   limitKey: string,
   maxCount: number,
   windowSeconds: number,

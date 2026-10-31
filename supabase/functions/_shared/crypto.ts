@@ -8,6 +8,8 @@
  * client: it can only be opened by an edge function holding the secret.
  */
 
+import type { SupabaseClientLike } from "./supabase.ts";
+
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -72,8 +74,7 @@ interface SecretRow {
 }
 
 export async function getUnlockSecret(
-  // deno-lint-ignore no-explicit-any
-  supabase: any,
+  supabase: SupabaseClientLike,
 ): Promise<string | null> {
   const fromEnv = Deno.env.get("UNLOCK_SECRET");
   if (fromEnv && fromEnv.length >= 24) return fromEnv;
