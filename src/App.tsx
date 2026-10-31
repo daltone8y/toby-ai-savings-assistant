@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Settings as SettingsIcon, Search as SearchIcon, AlertCircle, RotateCcw } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { Settings as SettingsIcon, AlertCircle, RotateCcw, BadgeCheck } from 'lucide-react';
 import { SearchBar } from '@/components/SearchBar';
 import { ResultsDashboard } from '@/components/ResultsDashboard';
 import { SettingsPanel } from '@/components/SettingsPanel';
@@ -7,7 +7,8 @@ import { PaywallModal } from '@/components/PaywallModal';
 import { TobyMascot } from '@/components/TobyMascot';
 import { searchDealsLive } from '@/utils/search';
 import { loadSettings } from '@/utils/storage';
-import type { SearchResult, PaywallTrigger, UserSettings, SearchStatus } from '@/types';
+import { hasActivePass } from '@/utils/unlock';
+import type { SearchResult, PaywallTrigger, UserSettings } from '@/types';
 
 export default function App() {
   const [settings, setSettings] = useState<UserSettings>(loadSettings());
@@ -15,7 +16,10 @@ export default function App() {
   const [isLoading, setIsLoading] = useState(false);
   const [result, setResult] = useState<SearchResult | null>(null);
   const [paywallTrigger, setPaywallTrigger] = useState<PaywallTrigger | null>(null);
+  const [pendingTrigger, setPendingTrigger] = useState<PaywallTrigger | null>(null);
+  const [unlocked, setUnlocked] = useState(() => hasActivePass());
   const [error, setError] = useState<string | null>(null);
+  const triggerNonce = useRef(0);
 
   const handleSearch = async (query: string) => {
     setIsLoading(true);
@@ -40,6 +44,19 @@ export default function App() {
     setSettings(newSettings);
   };
 
+  const requestPaywall = (trigger: PaywallTrigger) => {
+    triggerNonce.current += 1;
+    setPaywallTrigger({ ...trigger, nonce: triggerNonce.current });
+  };
+
+  // The paywall only closes once a license key has been verified; the action the
+  // visitor was attempting then runs automatically on the originating card.
+  const handleUnlocked = (trigger: PaywallTrigger) => {
+    setUnlocked(true);
+    setPaywallTrigger(null);
+    setPendingTrigger(trigger);
+  };
+
   const showHero = !result && !isLoading && !error;
 
   return (
@@ -51,6 +68,12 @@ export default function App() {
             <TobyMascot size={36} className="flex-shrink-0" />
             <span className="text-lg font-bold text-white">Toby</span>
             <span className="hidden sm:inline text-xs text-slate-400 ml-1">AI Savings Detective</span>
+            {unlocked && (
+              <span className="hidden sm:inline-flex items-center gap-1 text-[11px] font-medium text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 rounded-full px-2 py-0.5 ml-1">
+                <BadgeCheck className="w-3 h-3" />
+                Lifetime Pass
+              </span>
+            )}
           </div>
           <button
             onClick={() => setSettingsOpen(true)}
@@ -119,7 +142,11 @@ export default function App() {
         {result && !isLoading && !error && (
           <ResultsDashboard
             result={result}
-            onPaywall={setPaywallTrigger}
+            zipCode={settings.zipCode}
+            onPaywall={requestPaywall}
+            unlocked={unlocked}
+            pendingTrigger={pendingTrigger}
+            onActionComplete={() => setPendingTrigger(null)}
             onNewSearch={handleNewSearch}
           />
         )}
@@ -186,7 +213,11 @@ export default function App() {
         onClose={() => setSettingsOpen(false)}
         onSaved={handleSettingsSaved}
       />
-      <PaywallModal trigger={paywallTrigger} onClose={() => setPaywallTrigger(null)} />
+      <PaywallModal
+        trigger={paywallTrigger}
+        onClose={() => setPaywallTrigger(null)}
+        onUnlocked={handleUnlocked}
+      />
     </div>
   );
 }
