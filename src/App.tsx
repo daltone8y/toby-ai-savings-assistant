@@ -28,6 +28,45 @@ export default function App() {
     return new URLSearchParams(window.location.search).get('q')?.trim() ?? '';
   });
 
+  // A buyer returning from Stripe lands on ?session_id=cs_... . Swap that for
+  // the key the webhook already issued, redeem it, and show it once so it can
+  // be saved. Runs at most once per page load.
+  const [claimNotice, setClaimNotice] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const claimRan = useRef(false);
+
+  useEffect(() => {
+    if (claimRan.current || typeof window === 'undefined') return;
+
+    const sessionId = new URLSearchParams(window.location.search).get('session_id')?.trim() ?? '';
+    if (!sessionId) return;
+    claimRan.current = true;
+
+    // The session id is single-use; keep it out of the address bar and history.
+    const cleaned = new URL(window.location.href);
+    cleaned.searchParams.delete('session_id');
+    window.history.replaceState({}, '', cleaned.toString());
+
+    void (async () => {
+      try {
+        const licenseKey = await claimLicenseForSession(sessionId);
+        await redeemLicenseKey(licenseKey);
+        setUnlocked(true);
+        setClaimNotice({
+          tone: 'ok',
+          text: `Payment received. Your license key is ${licenseKey} — save it somewhere safe so you can restore your Lifetime Pass on another device.`,
+        });
+      } catch (err) {
+        setClaimNotice({
+          tone: 'error',
+          text:
+            err instanceof Error
+              ? err.message
+              : 'We could not retrieve your license key yet. Please refresh in a moment.',
+        });
+      }
+    })();
+  }, []);
+
   const handleSearch = useCallback(
     async (query: string) => {
       setIsLoading(true);
