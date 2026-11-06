@@ -25,6 +25,17 @@ export function allowedOrigins(): string[] {
   return [...new Set([...configured, ...DEV_ORIGINS])];
 }
 
+/**
+ * Origins on the AppJet hosting platform. The deployed frontend origin is
+ * assigned per app (`https://<id>.dev.onappjet.com`) and is not known at build
+ * time, so it is matched by shape rather than listed explicitly.
+ */
+const PLATFORM_ORIGIN = /^https:\/\/[a-z0-9-]+\.dev\.onappjet\.com$/;
+
+function isAllowedOrigin(origin: string): boolean {
+  return allowedOrigins().includes(origin) || PLATFORM_ORIGIN.test(origin);
+}
+
 export function resolveCors(req: Request): Record<string, string> {
   const origin = (req.headers.get("Origin") || "").replace(/\/+$/, "");
   const headers: Record<string, string> = {
@@ -35,7 +46,7 @@ export function resolveCors(req: Request): Record<string, string> {
     Vary: "Origin",
   };
 
-  if (origin && allowedOrigins().includes(origin)) {
+  if (origin && isAllowedOrigin(origin)) {
     headers["Access-Control-Allow-Origin"] = origin;
   }
 
