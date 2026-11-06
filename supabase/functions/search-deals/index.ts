@@ -79,12 +79,16 @@ interface DealResult {
   steps: string[];
   isLocal: boolean;
   distance?: string;
+  /** Verified straight-line miles; only set when the deal address and the user's ZIP are both known. */
+  distanceMiles?: number;
   locationLabel: LocationLabel;
   locationNote: string;
   verificationLabel: VerificationLabel;
   verificationNote: string;
   expirationDate?: string;
   offerType?: string;
+  /** Internal only: provider text used for address extraction, stripped before responding. */
+  rawContent?: string;
 }
 
 interface QueryParts {
