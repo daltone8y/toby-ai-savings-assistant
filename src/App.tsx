@@ -142,6 +142,28 @@ export default function App() {
 
       {/* Main content */}
       <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8">
+        {/* Post-checkout result: the key the webhook issued for this session */}
+        {claimNotice && (
+          <div
+            className={`mb-6 rounded-xl border p-4 text-sm leading-relaxed ${
+              claimNotice.tone === 'ok'
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+                : 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+            }`}
+          >
+            <div className="flex items-start gap-3">
+              <div className="flex-1 break-words">{claimNotice.text}</div>
+              <button
+                onClick={() => setClaimNotice(null)}
+                className="text-xs opacity-70 hover:opacity-100 transition-opacity px-2 py-1"
+                aria-label="Dismiss"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Search bar — always visible */}
         <div className="mb-6">
           <SearchBar onSearch={handleSearch} isLoading={isLoading} initialValue={sharedQuery} />
