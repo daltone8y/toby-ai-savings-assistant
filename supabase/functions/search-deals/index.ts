@@ -56,7 +56,7 @@ interface TavilyResponse {
   answer?: string;
 }
 
-type LocationLabel = "local" | "national" | "store-specific" | "unverified";
+type LocationLabel = "local" | "outside-area" | "national" | "store-specific" | "unverified";
 type VerificationLabel = "verified" | "partially-verified" | "unverified";
 
 interface DealResult {
