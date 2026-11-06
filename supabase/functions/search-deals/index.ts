@@ -801,6 +801,8 @@ async function searchPillar(
       secret,
       zipCode,
       favoriteStores,
+      userLocation,
+      geoDeps,
     );
     if (deal) deals.push(deal);
   }
