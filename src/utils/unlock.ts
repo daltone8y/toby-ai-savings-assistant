@@ -107,6 +107,40 @@ export async function redeemLicenseKey(licenseKey: string): Promise<UnlockToken>
   return { token, expiresAt };
 }
 
+/**
+ * Fetches the license key issued for a paid Stripe checkout session.
+ *
+ * The buyer returns from Stripe with `?session_id=cs_...`; our `stripe-webhook`
+ * function has already written the key for that session, so this simply collects
+ * it. `claim-license` is rate limited server-side and the key it returns is
+ * capped at a small number of redemptions.
+ */
+export async function claimLicenseForSession(sessionId: string): Promise<string> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (anonKey()) headers.Authorization = `Bearer ${anonKey()}`;
+
+  const response = await fetch(`${supabaseUrl()}/functions/v1/claim-license`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ sessionId }),
+  });
+
+  const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+
+  if (!response.ok) {
+    throw new Error(
+      typeof payload.error === 'string'
+        ? payload.error
+        : 'We could not retrieve your license key. Please try again.',
+    );
+  }
+
+  const licenseKey = typeof payload.licenseKey === 'string' ? payload.licenseKey : '';
+  if (!licenseKey) throw new Error('The unlock service returned an unexpected response.');
+
+  return licenseKey;
+}
+
 /** Exchanges an opaque promo reference for the actual promo code. */
 export async function fetchPromoCode(promoRef: string): Promise<string> {
   const stored = readUnlockToken();
