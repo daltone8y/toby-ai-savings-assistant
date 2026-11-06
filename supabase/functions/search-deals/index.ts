@@ -293,7 +293,7 @@ function detectLocation(
         label: "store-specific",
         note: `Available at ${mentionedStores[0]} — location based on search results`,
         isLocal: true,
-        distance: "Nearby",
+        // No distance here: only geocoded address evidence may produce miles.
       };
     }
 
@@ -304,7 +304,6 @@ function detectLocation(
           ? `Local deal found near ZIP code ${zipCode}`
           : "Local deal found based on your area",
         isLocal: true,
-        distance: "Nearby",
       };
     }
 
