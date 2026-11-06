@@ -767,6 +767,8 @@ async function searchPillar(
   secret: string | null,
   zipCode?: string,
   favoriteStores?: string[],
+  userLocation?: UserLocation,
+  geoDeps: GeoDeps = {},
 ): Promise<DealResult[]> {
   const searchQuery = pillarConfig.query({ term, location, stores });
 
