@@ -8,8 +8,17 @@
  *   4. Creates a test-mode $4.99 payment link and prints its URL.
  *
  * Requires env:
- *   STRIPE_SECRET_KEY     - MUST start with sk_test_ (live keys are refused)
+ *   STRIPE_SECRET_KEY     - sk_test_... (full secret key) OR rk_test_...
+ *                           (restricted key). Live keys are refused.
  *   SUPABASE_ACCESS_TOKEN - already present in this workspace
+ *
+ * Required Stripe permissions (only when using a restricted rk_test_ key):
+ *   Webhook Endpoints : Write   (list + create the endpoint)
+ *   Products          : Write   (create the test product)
+ *   Prices            : Write   (create the test price)
+ *   Payment Links     : Write   (create the checkout link)
+ *   Checkout Sessions : Read    (optional, later verification)
+ *   Account           : Read    (optional, skipped gracefully if absent)
  *
  * Safety:
  *   - Refuses to run with a live key (sk_live_ / rk_live_).
@@ -74,6 +83,12 @@ async function stripe(
   }
   if (!res.ok) {
     const detail = json?.error?.message ?? text.slice(0, 200);
+    if (res.status === 403) {
+      throw new Error(
+        `${method} ${path} -> 403 (missing permission): ${detail}. ` +
+          `If you used a restricted key, grant Write on the resource named above.`,
+      );
+    }
     throw new Error(`Stripe ${method} ${path} -> ${res.status}: ${detail}`);
   }
   return json;
@@ -86,7 +101,7 @@ async function supabaseSecret(name: string, value: string): Promise<void> {
     "Content-Type": "application/json",
   };
 
-  // Bulk create; if the secret already exists Stripe-style APIs often 400,
+  // Bulk create; if the secret already exists the API may 400,
   // so fall back to an update call.
   let res = await fetch(url, {
     method: "POST",
@@ -183,31 +198,42 @@ async function main(): Promise<void> {
 
   if (!STRIPE_KEY) {
     fail(
-      "STRIPE_SECRET_KEY is not set. Add it in AppJet Settings -> Environment Variables (name: STRIPE_SECRET_KEY) using a test key that starts with sk_test_. Never paste it into chat.",
+      "STRIPE_SECRET_KEY is not set. Add it in AppJet Settings -> Environment Variables (name: STRIPE_SECRET_KEY). Either the full test secret key (sk_test_...) or a restricted test key (rk_test_...) works. Never paste it into chat.",
     );
   }
   if (/^(sk|rk)_live_/.test(STRIPE_KEY)) {
     fail(
-      "Refusing to run: STRIPE_SECRET_KEY is a LIVE key. This setup is test-mode only. Use the key that starts with sk_test_.",
+      "Refusing to run: STRIPE_SECRET_KEY is a LIVE key. This setup is test-mode only. Use a key that starts with sk_test_ or rk_test_.",
     );
   }
-  if (!STRIPE_KEY.startsWith("sk_test_")) {
+  if (!/^(sk|rk)_test_/.test(STRIPE_KEY)) {
     fail(
-      `STRIPE_SECRET_KEY does not look like a Stripe test secret key (expected sk_test_...). Got ${mask(STRIPE_KEY)}.`,
+      `STRIPE_SECRET_KEY is not a Stripe test key (expected sk_test_... or rk_test_...). Got ${mask(STRIPE_KEY)}.`,
     );
   }
   if (!SUPABASE_TOKEN) {
     fail("SUPABASE_ACCESS_TOKEN is missing from this workspace; cannot store the signing secret.");
   }
 
-  console.log(`  Stripe key        : ${mask(STRIPE_KEY)} (test mode)`);
+  const restricted = STRIPE_KEY.startsWith("rk_test_");
+  console.log(
+    `  Stripe key        : ${mask(STRIPE_KEY)} (test mode, ${restricted ? "restricted" : "full secret"})`,
+  );
   console.log(`  Webhook target    : ${WEBHOOK_URL}`);
   console.log(`  Supabase project  : ${PROJECT_REF}`);
 
   section("Verifying the Stripe key");
-  const account = await stripe("/account");
-  console.log(`  Account           : ${account?.id ?? "unknown"}`);
-  console.log(`  Charges enabled   : ${account?.charges_enabled ? "yes" : "no"}`);
+  try {
+    const account = await stripe("/account");
+    console.log(`  Account           : ${account?.id ?? "unknown"}`);
+    console.log(`  Charges enabled   : ${account?.charges_enabled ? "yes" : "no"}`);
+  } catch (err) {
+    // Restricted keys may omit Account:Read - that is fine for this setup.
+    console.log(
+      `  Account lookup    : skipped (${err instanceof Error ? err.message : String(err)})`,
+    );
+    console.log("  Continuing; Account:Read is optional for this script.");
+  }
 
   section("Webhook endpoint");
   const hook = await ensureWebhookEndpoint();
