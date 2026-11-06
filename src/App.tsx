@@ -7,7 +7,7 @@ import { PaywallModal } from '@/components/PaywallModal';
 import { TobyMascot } from '@/components/TobyMascot';
 import { searchDealsLive } from '@/utils/search';
 import { loadSettings } from '@/utils/storage';
-import { hasActivePass } from '@/utils/unlock';
+import { hasActivePass, claimLicenseForSession, redeemLicenseKey } from '@/utils/unlock';
 import type { SearchResult, PaywallTrigger, UserSettings } from '@/types';
 
 export default function App() {
