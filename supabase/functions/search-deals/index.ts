@@ -577,6 +577,8 @@ async function extractDealFromResult(
   secret: string | null,
   zipCode?: string,
   favoriteStores?: string[],
+  userLocation?: UserLocation,
+  geoDeps: GeoDeps = {},
 ): Promise<DealResult | null> {
   if (!result.title || !result.url) return null;
 
@@ -589,6 +591,13 @@ async function extractDealFromResult(
   const expirationDate = extractExpirationDate(content);
   const merchant = extractMerchant(result, hostname);
   const location = detectLocation(result, pillar, zipCode, favoriteStores);
+  const area = await assessDealArea(
+    content,
+    pillar,
+    location,
+    userLocation,
+    geoDeps,
+  );
   const verification = assessVerification(
     result,
     savings,
