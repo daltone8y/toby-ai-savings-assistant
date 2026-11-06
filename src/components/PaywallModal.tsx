@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Sparkles, Check, KeyRound, LoaderCircle, AlertCircle, ExternalLink } from 'lucide-react';
 import type { PaywallTrigger } from '@/types';
 import { redeemLicenseKey } from '@/utils/unlock';
+import { getStripePaymentLink } from '@/utils/config';
 
 interface PaywallModalProps {
   trigger: PaywallTrigger | null;
@@ -12,10 +13,11 @@ interface PaywallModalProps {
 
 /**
  * Configure with a real Stripe payment link (or any checkout URL):
- *   VITE_STRIPE_PAYMENT_LINK=https://buy.stripe.com/...
+ *   STRIPE_PAYMENT_LINK=https://buy.stripe.com/...   (runtime, preferred)
+ *   VITE_STRIPE_PAYMENT_LINK=...                     (build-time fallback)
  * When unset, the modal skips the buy button instead of linking to a dead URL.
  */
-const PAYMENT_LINK = (import.meta.env.VITE_STRIPE_PAYMENT_LINK ?? '').trim();
+const PAYMENT_LINK = getStripePaymentLink();
 
 const TRIGGER_LABELS: Record<PaywallTrigger['type'], string> = {
   qr: 'Generate QR Code',

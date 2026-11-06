@@ -1,4 +1,5 @@
 import type { UserSettings, SearchResult, Pillar } from '@/types';
+import { getSupabaseAnonKey, getSupabaseUrl } from '@/utils/config';
 
 const PILLAR_LABELS: Record<Pillar, string> = {
   A: 'Coupons & Cash-Back',
@@ -11,12 +12,12 @@ export async function searchDealsLive(
   input: string,
   settings: UserSettings,
 ): Promise<SearchResult> {
-  const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-  const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+  const supabaseUrl = getSupabaseUrl();
+  const anonKey = getSupabaseAnonKey();
 
   if (!supabaseUrl || !anonKey) {
     throw new Error(
-      'Live search is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY, then rebuild.',
+      'Live search is not configured on this deployment. The Supabase URL and anon key are missing from the runtime configuration.',
     );
   }
 

@@ -7,6 +7,8 @@
  * the browser bundle.
  */
 
+import { getSupabaseAnonKey, getSupabaseUrl } from '@/utils/config';
+
 const TOKEN_KEY = 'toby_unlock_token';
 const EXPIRES_KEY = 'toby_unlock_expires';
 
@@ -16,17 +18,17 @@ export interface UnlockToken {
 }
 
 function supabaseUrl(): string {
-  const url = import.meta.env.VITE_SUPABASE_URL;
+  const url = getSupabaseUrl();
   if (!url) {
     throw new Error(
-      'Live search is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to enable it.',
+      'The unlock service is not configured on this deployment. The Supabase URL and anon key are missing from the runtime configuration.',
     );
   }
-  return url.replace(/\/+$/, '');
+  return url;
 }
 
 function anonKey(): string {
-  return import.meta.env.VITE_SUPABASE_ANON_KEY ?? '';
+  return getSupabaseAnonKey();
 }
 
 function requestHeaders(extra: Record<string, string> = {}): Record<string, string> {
