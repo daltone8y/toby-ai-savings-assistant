@@ -86,7 +86,7 @@ export function PaywallModal({ trigger, onClose, onUnlocked }: PaywallModalProps
               Unlock unlimited lifetime savings on absolutely everything for a one-time fee of
             </p>
             <div className="flex items-baseline justify-center gap-1">
-              <span className="text-5xl font-bold text-emerald-400">$9</span>
+              <span className="text-5xl font-bold text-emerald-400">$4.99</span>
               <span className="text-slate-500 text-sm">one-time</span>
             </div>
           </div>
