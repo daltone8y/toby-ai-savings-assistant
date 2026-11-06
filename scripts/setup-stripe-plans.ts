@@ -156,8 +156,8 @@ async function ensurePaymentLink(priceId: string, spec: PlanSpec): Promise<strin
       "line_items[0][quantity]": "1",
       [`metadata[${MARKER}]`]: "1",
       [`metadata[${MARKER}_interval]`]: spec.interval,
-      after_completion_type: "hosted_confirmation",
-      after_completion_hosted_confirmation_custom_message:
+      "after_completion[type]": "hosted_confirmation",
+      "after_completion[hosted_confirmation][custom_message]":
         "Thanks for subscribing to Toby Plus. Return to the app and sign in with the same email to see your 50 monthly searches.",
     },
   });
