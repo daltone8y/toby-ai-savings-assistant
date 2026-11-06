@@ -4,11 +4,44 @@ import { jsonResponse, resolveCors } from "../_shared/cors.ts";
 import { sealJson, getUnlockSecret, type SecretStore } from "../_shared/crypto.ts";
 import { clientIp, consumeRateLimit } from "../_shared/rateLimit.ts";
 import { extractExpirationDate, extractSavings } from "../_shared/extraction.ts";
+import {
+  SAME_METRO_MILES,
+  describeUserArea,
+  extractAddress,
+  formatMiles,
+  geocodeAddress,
+  haversineMiles,
+  isValidZip,
+  normalizeState,
+  resolveUserLocation,
+  type GeoCache,
+  type GeoPoint,
+  type UserLocation,
+} from "../_shared/geo.ts";
+import {
+  releaseSearch,
+  reserveSearch,
+  toQuotaView,
+  type QuotaSnapshot,
+} from "../_shared/quota.ts";
 
 interface SearchRequest {
   query: string;
+  /** Optional ZIP from the saved profile; enables exact distances. */
   zipCode?: string;
+  city?: string;
+  state?: string;
   favoriteStores?: string[];
+}
+
+/** Profile row a search requires before it may spend a search credit. */
+interface ProfileRow {
+  first_name: string | null;
+  last_name: string | null;
+  city: string | null;
+  state: string | null;
+  street_address: string | null;
+  zip_code: string | null;
 }
 
 interface TavilyResult {
