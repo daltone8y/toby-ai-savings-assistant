@@ -814,6 +814,17 @@ async function searchPillar(
 // Server handler
 // ---------------------------------------------------------------------------
 
+/** Fields a profile must have before a search may run. Street/ZIP stay optional. */
+function missingProfileFields(profile: ProfileRow | null): string[] {
+  if (!profile) return ["first_name", "last_name", "city", "state"];
+  const missing: string[] = [];
+  if (!profile.first_name || !profile.first_name.trim()) missing.push("first_name");
+  if (!profile.last_name || !profile.last_name.trim()) missing.push("last_name");
+  if (!profile.city || !profile.city.trim()) missing.push("city");
+  if (!profile.state || !profile.state.trim()) missing.push("state");
+  return missing;
+}
+
 Deno.serve(async (req: Request) => {
   const cors = resolveCors(req);
 
@@ -825,20 +836,26 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ error: "Method not allowed." }, 405, cors);
   }
 
-  // Browser callers cross the allowlist above; plain HTTP callers still have to
-  // present the project's JWT (the anon key) because verify_jwt is on.
+  // Browser callers cross the allowlist above; plain HTTP callers still need a
+  // signed-in session because this function spends a real Tavily credit.
   const origin = req.headers.get("Origin");
   if (origin && !cors["Access-Control-Allow-Origin"]) {
     return jsonResponse({ error: "Origin not allowed." }, 403, cors);
   }
 
-  const authorization = req.headers.get("Authorization") || "";
-  if (!/^Bearer\s+\S+$/i.test(authorization)) {
-    return jsonResponse({ error: "Authentication required." }, 401, cors);
+  const token = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
+  if (!token) {
+    return jsonResponse(
+      { error: "Please sign in to search.", code: "unauthenticated" },
+      401,
+      cors,
+    );
   }
 
+  let refundOnError: (() => Promise<void>) | null = null;
+
   try {
-    const { query, zipCode, favoriteStores } = (await req.json()) as SearchRequest;
+    const { query, zipCode, city, state, favoriteStores } = (await req.json()) as SearchRequest;
 
     if (!query || !query.trim()) {
       return jsonResponse({ error: "Please enter what you're shopping for." }, 400, cors);
@@ -850,6 +867,50 @@ Deno.serve(async (req: Request) => {
     const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
     const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
     const supabase = createClient(supabaseUrl, serviceRoleKey);
+
+    // 1. Whose allowance is this? The caller's own JWT decides — never the
+    //    service-role key, which can see every account.
+    const { data: userData, error: userError } = await supabase.auth.getUser(token);
+    const user = userData?.user;
+    if (userError || !user) {
+      return jsonResponse(
+        { error: "Your session expired. Please sign in again.", code: "unauthenticated" },
+        401,
+        cors,
+      );
+    }
+
+    // 2. A completed profile is required before a search may spend a credit.
+    //    Street address and ZIP stay optional, so privacy is never a paywall.
+    const { data: profileData, error: profileError } = await supabase
+      .from("profiles")
+      .select("first_name, last_name, city, state, street_address, zip_code")
+      .eq("id", user.id)
+      .maybeSingle();
+
+    if (profileError) {
+      console.error("profile lookup failed", profileError.message);
+      return jsonResponse(
+        { error: "Search is temporarily unavailable. Please try again later." },
+        503,
+        cors,
+      );
+    }
+
+    const profile = (profileData as ProfileRow | null) ?? null;
+    const missingFields = missingProfileFields(profile);
+    if (missingFields.length > 0) {
+      return jsonResponse(
+        {
+          error: "Add your name, city and state to your profile so Toby can find deals near you.",
+          code: "profile_incomplete",
+          missing: missingFields,
+        },
+        409,
+        cors,
+      );
+    }
+    const saved = profile as ProfileRow;
 
     const allowed = await consumeRateLimit(
       supabase,
@@ -885,15 +946,93 @@ Deno.serve(async (req: Request) => {
     const tavilyKey = secretRow.api_key;
 
     const term = query.trim();
-    const location = zipCode ? `near zip code ${zipCode}` : "near me";
     const stores =
       favoriteStores && favoriteStores.length > 0
         ? ` at ${favoriteStores.join(", ")}`
         : "";
 
+    // 3. Where is this user? The profile's city/state is the baseline; a ZIP
+    //    (saved, or typed for this search) upgrades the answer to real mileage.
+    //    Geocoding is cached and free, so a lookup failure only reduces
+    //    precision — it never blocks a search.
+    const requestedZip = zipCode && isValidZip(zipCode) ? zipCode.trim() : undefined;
+    const effectiveZip = requestedZip || saved.zip_code || undefined;
+    const geoDeps = { cache: memoryGeoCache() };
+    const userLocation = await resolveUserLocation(
+      {
+        city: (city || saved.city || "").trim(),
+        state: (state || saved.state || "").trim(),
+        zipCode: effectiveZip,
+      },
+      geoDeps,
+    );
+    const areaLabel = describeUserArea(userLocation);
+    const location = areaLabel ? `near ${areaLabel}` : "near me";
+
+    // 4. Claim one search from this month's allowance BEFORE any paid Tavily
+    //    call. The Postgres function is atomic, so two tabs cannot both spend
+    //    the same last search.
+    let reservation: Reservation;
+    try {
+      reservation = await reserveSearch(supabase, user.id);
+    } catch (quotaError) {
+      console.error(
+        "quota reservation failed",
+        quotaError instanceof Error ? quotaError.message : "unknown error",
+      );
+      return jsonResponse(
+        { error: "Search is temporarily unavailable. Please try again later." },
+        503,
+        cors,
+      );
+    }
+
+    if (!reservation.allowed) {
+      const quota = reservation.quota ? toQuotaView(reservation.quota) : null;
+      return jsonResponse(
+        {
+          error: quota
+            ? `You've used all ${quota.limit} searches your plan includes this month.`
+            : "You've used all your searches for this month.",
+          code: "search_limit_reached",
+          quota,
+          area: areaLabel || null,
+        },
+        402,
+        cors,
+      );
+    }
+
+    // Technical failures and empty results are free: hand the credit back once.
+    let charged = true;
+    const refund = async () => {
+      if (!charged) return;
+      charged = false;
+      try {
+        await releaseSearch(supabase, user.id);
+      } catch (releaseError) {
+        console.error(
+          "quota release failed",
+          releaseError instanceof Error ? releaseError.message : "unknown error",
+        );
+      }
+    };
+    refundOnError = refund;
+
     const pillarResults = await Promise.allSettled(
       PILLAR_CONFIG.map((pc) =>
-        searchPillar(tavilyKey, pc, term, location, stores, secret, zipCode, favoriteStores),
+        searchPillar(
+          tavilyKey,
+          pc,
+          term,
+          location,
+          stores,
+          secret,
+          effectiveZip,
+          favoriteStores,
+          userLocation,
+          geoDeps,
+        ),
       ),
     );
 
@@ -907,6 +1046,7 @@ Deno.serve(async (req: Request) => {
     }
 
     if (allFailed) {
+      await refund();
       return jsonResponse(
         { error: "Search is temporarily unavailable. Please try again in a moment." },
         502,
@@ -957,12 +1097,37 @@ Deno.serve(async (req: Request) => {
       searchQueries[pc.pillar] = pc.query({ term, location, stores });
     }
 
+    // A search that found nothing useful costs the user nothing.
+    if (dedupedDeals.length === 0) {
+      await refund();
+    }
+
+    const quotaSnapshot = charged ? reservation.quota : await readQuota(supabase, user.id);
+    const quota = quotaSnapshot ? toQuotaView(quotaSnapshot) : null;
+    const limitNotice = quota
+      ? quota.remaining === 0
+        ? `That was your last search this month. Your allowance resets on ${quota.periodEnd}.`
+        : isApproachingLimit(quota.plan, quota.remaining)
+          ? `You have ${quota.remaining} of ${quota.limit} searches left this month.`
+          : null
+      : null;
+
     return jsonResponse(
-      { query: term, summary, deals: dedupedDeals, searchQueries },
+      {
+        query: term,
+        summary,
+        deals: dedupedDeals,
+        searchQueries,
+        quota,
+        limitNotice,
+        area: areaLabel || null,
+        areaPrecision: userLocation.precision,
+      },
       200,
       cors,
     );
   } catch (err) {
+    if (refundOnError) await refundOnError();
     console.error("search failed", err instanceof Error ? err.message : "unknown error");
     return jsonResponse(
       { error: "Something went wrong during search. Please try again." },
