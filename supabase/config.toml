@@ -9,3 +9,13 @@ verify_jwt = true
 
 [functions.unlock-deal]
 verify_jwt = true
+
+# Called by Stripe, which cannot present a Supabase JWT. Authenticity is
+# enforced inside the handler by verifying the Stripe-Signature HMAC.
+[functions.stripe-webhook]
+verify_jwt = false
+
+# Called by the buyer's browser straight back from Stripe, before any session
+# exists. Abuse is bounded by an IP rate limit in the handler.
+[functions.claim-license]
+verify_jwt = false
