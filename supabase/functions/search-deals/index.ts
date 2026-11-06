@@ -15,6 +15,7 @@ import {
   normalizeState,
   resolveUserLocation,
   type GeoCache,
+  type GeoDeps,
   type GeoPoint,
   type UserLocation,
 } from "../_shared/geo.ts";
