@@ -109,7 +109,7 @@ export function PaywallModal({ trigger, onClose, onUnlocked }: PaywallModalProps
               rel="noopener noreferrer"
               className="flex items-center justify-center gap-2 w-full text-center bg-emerald-500 hover:bg-emerald-400 text-slate-900 font-bold py-3.5 rounded-xl transition-all active:scale-95 animate-glow-pulse"
             >
-              Unlock Lifetime Pass — $9
+              Unlock Lifetime Pass — $4.99
               <ExternalLink className="w-4 h-4" />
             </a>
           )}
