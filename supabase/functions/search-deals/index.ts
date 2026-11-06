@@ -19,11 +19,13 @@ import {
   type UserLocation,
 } from "../_shared/geo.ts";
 import {
+  readQuota,
   releaseSearch,
   reserveSearch,
   toQuotaView,
-  type QuotaSnapshot,
+  type Reservation,
 } from "../_shared/quota.ts";
+import { isApproachingLimit } from "../_shared/plans.ts";
 
 interface SearchRequest {
   query: string;
