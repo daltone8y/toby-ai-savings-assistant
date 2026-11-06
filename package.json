@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.app.json",
     "check:extraction": "tsx scripts/check-extraction.ts",
-    "check:paywall": "node scripts/check-paywall.mjs"
+    "check:paywall": "node scripts/check-paywall.mjs",
+    "check:stripe": "tsx scripts/check-stripe-issuer.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.57.4",
