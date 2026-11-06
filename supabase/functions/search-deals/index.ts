@@ -566,6 +566,117 @@ function buildSteps(
 }
 
 // ---------------------------------------------------------------------------
+// Area assessment — what the UI is allowed to claim about a deal's location
+// ---------------------------------------------------------------------------
+
+interface AreaAssessment {
+  label: LocationLabel;
+  note: string;
+  isLocal: boolean;
+  distance?: string;
+  distanceMiles?: number;
+}
+
+/** Per-request geo cache so one search never geocodes the same place twice. */
+function memoryGeoCache(): GeoCache {
+  const store = new Map<string, GeoPoint>();
+  return {
+    get: async (key: string) => store.get(key) ?? null,
+    set: async (key: string, point: GeoPoint) => {
+      store.set(key, point);
+    },
+  };
+}
+
+/**
+ * The user's saved city/state is the baseline for "local":
+ *  - a business in another state is labelled `outside-area`, never sold as local;
+ *  - miles are only shown when the snippet holds a street address AND the user
+ *    saved a ZIP, so both sides are geocoded for real;
+ *  - with city/state only we show where the business is and say plainly that an
+ *    exact distance needs a ZIP — no invented numbers.
+ */
+async function assessDealArea(
+  content: string,
+  pillar: string,
+  location: { label: LocationLabel; note: string; isLocal: boolean },
+  userLocation: UserLocation | undefined,
+  geoDeps: GeoDeps,
+): Promise<AreaAssessment> {
+  const base: AreaAssessment = {
+    label: location.label,
+    note: location.note,
+    isLocal: location.isLocal,
+  };
+
+  if (!userLocation || pillar === "D") return base;
+
+  const address = extractAddress(content);
+  if (!address) return base;
+
+  const userState = normalizeState(userLocation.state || "");
+  const userCity = (userLocation.city || "").trim().toLowerCase();
+  const sameState = userState.length === 2 && address.state === userState;
+  const sameCity =
+    sameState && userCity.length > 1 && address.city.toLowerCase() === userCity;
+  const where = `${address.city}, ${address.state}`;
+  const userArea = describeUserArea(userLocation) || "your saved area";
+
+  if (!sameState) {
+    return {
+      label: "outside-area",
+      note: `Located in ${where} — outside ${userArea}.`,
+      isLocal: false,
+    };
+  }
+
+  const promoted: LocationLabel =
+    base.label === "unverified" || base.label === "national" ? "local" : base.label;
+
+  if (userLocation.precision !== "zip" || !userLocation.point) {
+    return {
+      label: promoted,
+      note: sameCity
+        ? `${where} — in your city. Add a ZIP code in your profile for an exact distance.`
+        : `${where} — in your state, not your city. Add a ZIP code in your profile for an exact distance.`,
+      isLocal: true,
+    };
+  }
+
+  const dealPoint = await geocodeAddress(address, geoDeps);
+  if (!dealPoint) {
+    return {
+      label: promoted,
+      note: `${where} — exact distance could not be verified for this listing.`,
+      isLocal: true,
+    };
+  }
+
+  const miles = haversineMiles(userLocation.point, dealPoint);
+  const distance = `${formatMiles(miles)} miles away`;
+  const distanceMiles = Math.round(miles * 10) / 10;
+
+  if (miles > SAME_METRO_MILES) {
+    return {
+      label: "outside-area",
+      note: `${where} — ${distance} from your saved location, outside your local area.`,
+      isLocal: false,
+      distance,
+      distanceMiles,
+    };
+  }
+
+  const line = address.line ? `${address.line}, ` : "";
+  return {
+    label: promoted,
+    note: `${line}${where} — ${distance} from your saved ZIP ${userLocation.zip}.`,
+    isLocal: true,
+    distance,
+    distanceMiles,
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Main deal extraction
 // ---------------------------------------------------------------------------
 
