@@ -233,7 +233,7 @@ function detectOfferType(content: string): string | undefined {
 // Promo code extraction — improved
 // ---------------------------------------------------------------------------
 
-function extractPromoCode(content: string): string | undefined {
+function extractPromoCode(content: string, searchTerm = ""): string | undefined {
   // Search snippets often contain navigation labels such as "Promo code: VIEW"
   // rather than an actual merchant-issued code. Never expose these as coupons.
   // Reject navigation labels and common English words that search snippets
@@ -260,7 +260,13 @@ function extractPromoCode(content: string): string | undefined {
     const match = content.match(pattern);
     if (!match) continue;
     const candidate = match[1].toUpperCase();
-    if (!nonCodes.has(candidate)) return candidate;
+    const searchTerms = new Set(
+      searchTerm.toUpperCase().match(/[A-Z0-9]{3,}/g) || [],
+    );
+    // Search engines often repeat the user's query beside generic labels like
+    // "promo code". A product/category word (e.g. PIZZA) is not proof of a
+    // merchant-issued coupon, so never treat a query term as a redeemable code.
+    if (!nonCodes.has(candidate) && !searchTerms.has(candidate)) return candidate;
   }
   return undefined;
 }
@@ -718,7 +724,7 @@ async function extractDealFromResult(
   const hostname = extractHostname(result.url);
   const savings = extractSavings(content);
   const merchant = extractMerchant(result, hostname);
-  const extractedCode = extractPromoCode(content);
+  const extractedCode = extractPromoCode(content, term);
   // A merchant/store name is not a coupon code, even when a search snippet
   // places it after a misleading "promo code" label.
   const promoCode =
