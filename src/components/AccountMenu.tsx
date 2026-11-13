@@ -1,0 +1,170 @@
+import { useEffect, useState } from 'react';
+import { ChevronDown, UserRound, Settings, LogOut, X } from 'lucide-react';
+import { getSupabaseClient } from '@/utils/supabase';
+
+interface Profile {
+  first_name: string;
+  last_name: string;
+  city: string;
+  state: string;
+  street_address: string | null;
+}
+
+interface AccountMenuProps {
+  onSearchSettings: () => void;
+}
+
+export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
+  const client = getSupabaseClient();
+  const [open, setOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [email, setEmail] = useState('');
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
+  const [city, setCity] = useState('');
+  const [state, setState] = useState('');
+  const [streetAddress, setStreetAddress] = useState('');
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+
+  const editProfile = async () => {
+    setOpen(false);
+    setProfileOpen(true);
+    setLoading(true);
+    setError('');
+    setMessage('');
+    if (!client) {
+      setError('Account services are unavailable. Please refresh and try again.');
+      setLoading(false);
+      return;
+    }
+    try {
+      const { data: auth, error: authError } = await client.auth.getUser();
+      if (authError) throw authError;
+      if (!auth.user) throw new Error('Please sign in again to edit your profile.');
+      setEmail(auth.user.email ?? '');
+      const { data, error: profileError } = await client
+        .from('profiles')
+        .select('first_name,last_name,city,state,street_address')
+        .eq('id', auth.user.id)
+        .maybeSingle();
+      if (profileError) throw profileError;
+      const profile = data as Profile | null;
+      setFirstName(profile?.first_name ?? '');
+      setLastName(profile?.last_name ?? '');
+      setCity(profile?.city ?? '');
+      setState(profile?.state ?? '');
+      setStreetAddress(profile?.street_address ?? '');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load your profile.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const saveProfile = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!client) return;
+    setSaving(true);
+    setError('');
+    setMessage('');
+    try {
+      const { data: auth, error: authError } = await client.auth.getUser();
+      if (authError) throw authError;
+      if (!auth.user) throw new Error('Please sign in again to save your profile.');
+      const values = {
+        id: auth.user.id,
+        first_name: firstName.trim(),
+        last_name: lastName.trim(),
+        city: city.trim(),
+        state: state.trim(),
+        street_address: streetAddress.trim() || null,
+        updated_at: new Date().toISOString(),
+      };
+      const { error: saveError } = await client.from('profiles').upsert(values, { onConflict: 'id' });
+      if (saveError) throw saveError;
+      setMessage('Your profile has been updated.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Your profile could not be saved.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const signOut = async () => {
+    setOpen(false);
+    if (!client) return;
+    const { error: signOutError } = await client.auth.signOut();
+    if (signOutError) setError(signOutError.message);
+  };
+
+  return (
+    <>
+      <div className="relative">
+        <button
+          type="button"
+          onClick={() => setOpen(value => !value)}
+          aria-expanded={open}
+          aria-haspopup="menu"
+          className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-800/70 px-3 py-2 text-sm font-medium text-slate-200 hover:border-emerald-500/50 hover:text-white"
+        >
+          <UserRound className="h-4 w-4" />
+          <span>Account</span>
+          <ChevronDown className="h-4 w-4" />
+        </button>
+        {open && (
+          <>
+            <button type="button" aria-label="Close account menu" className="fixed inset-0 z-40 cursor-default" onClick={() => setOpen(false)} />
+            <div role="menu" className="absolute right-0 z-50 mt-2 w-56 rounded-xl border border-slate-700 bg-slate-900 p-2 shadow-2xl">
+              <button role="menuitem" type="button" onClick={() => void editProfile()} className="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left text-sm text-slate-200 hover:bg-slate-800">
+                <UserRound className="h-4 w-4 text-emerald-400" /> Update profile
+              </button>
+              <button role="menuitem" type="button" onClick={() => { setOpen(false); onSearchSettings(); }} className="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left text-sm text-slate-200 hover:bg-slate-800">
+                <Settings className="h-4 w-4 text-emerald-400" /> Search preferences
+              </button>
+              <div className="my-1 border-t border-slate-800" />
+              <button role="menuitem" type="button" onClick={() => void signOut()} className="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left text-sm text-red-300 hover:bg-slate-800">
+                <LogOut className="h-4 w-4" /> Sign out
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+
+      {profileOpen && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/85 p-4 backdrop-blur-sm">
+          <form onSubmit={saveProfile} className="max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-5 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-semibold text-white">Your Toby account</h2>
+              <button type="button" aria-label="Close profile" onClick={() => setProfileOpen(false)} className="rounded-lg p-2 text-slate-400 hover:bg-slate-800 hover:text-white"><X className="h-5 w-5" /></button>
+            </div>
+            {loading ? <p className="py-8 text-center text-sm text-slate-400">Loading your profile…</p> : (
+              <>
+                <label className="block text-sm text-slate-300">Account email
+                  <input type="email" value={email} readOnly className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800/60 p-3 text-slate-400" />
+                  <span className="mt-1 block text-xs text-slate-500">To change your login email, contact Toby support for now.</span>
+                </label>
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="text-sm text-slate-300">First name<input required value={firstName} onChange={e => setFirstName(e.target.value)} autoComplete="given-name" className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 p-3 text-white" /></label>
+                  <label className="text-sm text-slate-300">Last name<input required value={lastName} onChange={e => setLastName(e.target.value)} autoComplete="family-name" className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 p-3 text-white" /></label>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="text-sm text-slate-300">City<input required value={city} onChange={e => setCity(e.target.value)} autoComplete="address-level2" className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 p-3 text-white" /></label>
+                  <label className="text-sm text-slate-300">State<input required value={state} onChange={e => setState(e.target.value)} autoComplete="address-level1" className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 p-3 text-white" /></label>
+                </div>
+                <label className="block text-sm text-slate-300">Street address <span className="text-slate-500">(optional)</span>
+                  <input value={streetAddress} onChange={e => setStreetAddress(e.target.value)} autoComplete="street-address" className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 p-3 text-white" />
+                </label>
+                {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
+                {message && <p role="status" className="text-sm text-emerald-300">{message}</p>}
+                <button disabled={saving} className="w-full rounded-lg bg-emerald-500 py-3 font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-60">{saving ? 'Saving…' : 'Save profile'}</button>
+              </>
+            )}
+          </form>
+        </div>
+      )}
+    </>
+  );
+}
