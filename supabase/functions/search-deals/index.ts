@@ -707,6 +707,7 @@ async function assessDealArea(
 
 async function extractDealFromResult(
   result: TavilyResult,
+  term: string,
   pillar: string,
   pillarLabel: string,
   index: number,
@@ -848,6 +849,7 @@ async function searchPillar(
     if (!isRelevant(data.results[i], term, pillarConfig.pillar)) continue;
     const deal = await extractDealFromResult(
       data.results[i],
+      term,
       pillarConfig.pillar,
       pillarConfig.label,
       i,
