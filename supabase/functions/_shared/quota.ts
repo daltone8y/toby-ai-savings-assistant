@@ -77,7 +77,14 @@ export async function reserveSearch(
   if (error) throw new Error(`quota reservation failed: ${error.message}`);
   const quota = normalizeQuota(data);
   if (!quota) throw new Error("quota reservation returned no data");
-  return { allowed: quota.used <= quota.limit, quota };
+  const rawRecord = data as Record<string, unknown>;
+  // The SQL reservation RPC is authoritative and returns allowed=false when
+  // the limit has already been reached. Comparing used <= limit here would
+  // incorrectly allow the request that consumes the final slot plus one.
+  const allowed = typeof rawRecord.allowed === "boolean"
+    ? rawRecord.allowed
+    : quota.remaining > 0;
+  return { allowed, quota };
 }
 
 /** Give the search back — used when the provider failed, so errors are free. */
