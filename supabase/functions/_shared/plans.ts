@@ -11,7 +11,7 @@ export type PlanId = "free" | "plus";
 export interface PlanDefinition {
   id: PlanId;
   label: string;
-  /** Successful searches allowed per calendar month. */
+  /** Successful searches included (free is lifetime; Plus is monthly). */
   monthlySearches: number;
   /** Price in US cents per month (null for the free plan). */
   monthlyPriceCents: number | null;
