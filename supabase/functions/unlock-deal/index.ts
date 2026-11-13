@@ -136,7 +136,7 @@ Deno.serve(async (req: Request) => {
 
     // Toby Plus subscribers may reveal promo codes using their signed-in account.
     // Legacy lifetime keys remain supported for existing purchasers.
-    const accessToken = (req.headers.get("Authorization") || "").replace(/^Bearer\\s+/i, "").trim();
+    const accessToken = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
     let subscriberValid = false;
     if (accessToken) {
       const anonKey = Deno.env.get("SUPABASE_ANON_KEY") || "";
