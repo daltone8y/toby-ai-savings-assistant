@@ -2,7 +2,6 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { jsonResponse, resolveCors } from "../_shared/cors.ts";
 import { fingerprint, getUnlockSecret, openJson, sealJson } from "../_shared/crypto.ts";
 import { clientIp, consumeRateLimit } from "../_shared/rateLimit.ts";
-import { readQuota } from "../_shared/quota.ts";
 
 /**
  * unlock-deal — the only place a promo code is ever released.
@@ -30,6 +29,7 @@ interface PassToken {
 interface PromoPayload {
   c?: string;
   u?: string;
+  f?: boolean;
   exp?: number;
 }
 
@@ -149,15 +149,17 @@ Deno.serve(async (req: Request) => {
         const { data: userData, error: authError } = await authClient.auth.getUser(accessToken);
         if (!authError && userData.user) {
           authenticatedUserId = userData.user.id;
-          const quota = await readQuota(supabase, userData.user.id);
-          freeSearchValid = Boolean(
-            quota && quota.plan === "free" && quota.used >= 1 && quota.used <= 5
-          );
           const { data: plan, error: planError } = await supabase.rpc("effective_plan", { p_user_id: userData.user.id });
           subscriberValid = !planError && plan === "plus";
         }
       }
     }
+    // Eligibility is stamped into the signed promo reference when the search
+    // is made. Later searches must not revoke a coupon earned in the first five.
+    const promo = await openJson<PromoPayload>(secret, promoRef);
+    freeSearchValid = Boolean(
+      authenticatedUserId && promo?.f === true && promo?.u === authenticatedUserId
+    );
     if (!legacyPassValid && !subscriberValid && !freeSearchValid) {
       return jsonResponse(
         { error: "Toby Plus is required to reveal promo codes. Please subscribe or use an existing lifetime license." },
@@ -176,15 +178,7 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    const promo = await openJson<PromoPayload>(secret, promoRef);
     const promoCode = typeof promo?.c === "string" ? promo.c : "";
-    if (freeSearchValid && promo?.u !== authenticatedUserId) {
-      return jsonResponse(
-        { error: "This free coupon belongs to a different account. Sign in with the account that made the search." },
-        403,
-        cors,
-      );
-    }
     if (!promoCode) {
       return jsonResponse({ error: "No promo code is available for this deal." }, 404, cors);
     }

@@ -689,6 +689,7 @@ async function extractDealFromResult(
   index: number,
   secret: string | null,
   userId?: string,
+  freeSearchEligible = false,
   zipCode?: string,
   favoriteStores?: string[],
   userLocation?: UserLocation,
@@ -738,6 +739,7 @@ async function extractDealFromResult(
       ? await sealJson(secret, {
           c: extractedCode,
           u: userId,
+          f: freeSearchEligible,
           exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
         })
       : undefined;
@@ -783,6 +785,7 @@ async function searchPillar(
   stores: string,
   secret: string | null,
   userId: string,
+  freeSearchEligible: boolean,
   zipCode?: string,
   favoriteStores?: string[],
   userLocation?: UserLocation,
@@ -818,6 +821,7 @@ async function searchPillar(
       i,
       secret,
       userId,
+      freeSearchEligible,
       zipCode,
       favoriteStores,
       userLocation,
@@ -1048,6 +1052,7 @@ Deno.serve(async (req: Request) => {
           stores,
           secret,
           user.id,
+          reservation.quota.plan === "free" && reservation.quota.used <= 5,
           effectiveZip,
           favoriteStores,
           userLocation,
