@@ -67,10 +67,12 @@ export function hasPaidAccess(
 ): boolean {
   if (plan !== "plus") return false;
   const normalized = (status ?? "").toLowerCase();
-  if (normalized === "active" || normalized === "trialing" || normalized === "past_due") {
-    return true;
+  if (normalized === "active" || normalized === "trialing") {
+    if (!currentPeriodEnd) return false;
+    const end = Date.parse(currentPeriodEnd);
+    return Number.isFinite(end) ? end > now.getTime() : false;
   }
-  if (normalized === "canceled" || normalized === "cancelled" || normalized === "unpaid") {
+  if (normalized === "canceled" || normalized === "cancelled") {
     if (!currentPeriodEnd) return false;
     const end = Date.parse(currentPeriodEnd);
     return Number.isFinite(end) ? end > now.getTime() : false;
