@@ -84,6 +84,7 @@ interface DealResult {
   distance?: string;
   /** Verified straight-line miles; only set when the deal address and the user's ZIP are both known. */
   distanceMiles?: number;
+  mapsUrl?: string;
   locationLabel: LocationLabel;
   locationNote: string;
   verificationLabel: VerificationLabel;
@@ -687,6 +688,7 @@ async function extractDealFromResult(
   pillarLabel: string,
   index: number,
   secret: string | null,
+  userId?: string,
   zipCode?: string,
   favoriteStores?: string[],
   userLocation?: UserLocation,
@@ -710,6 +712,16 @@ async function extractDealFromResult(
     userLocation,
     geoDeps,
   );
+  const addressForMaps = extractAddress(content);
+  const mapsQuery = addressForMaps
+    ? `${addressForMaps.line ? `${addressForMaps.line}, ` : ''}${addressForMaps.city}, ${addressForMaps.state}`
+    : userLocation?.city && userLocation.state
+      ? `${cleanTitle(result.title)}, ${userLocation.city}, ${userLocation.state}`
+      : '';
+  const mapsUrl = area.isLocal && mapsQuery
+    ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapsQuery)}`
+    : undefined;
+
   const verification = assessVerification(
     result,
     savings,
@@ -725,6 +737,7 @@ async function extractDealFromResult(
     extractedCode && secret
       ? await sealJson(secret, {
           c: extractedCode,
+          u: userId,
           exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
         })
       : undefined;
@@ -748,6 +761,7 @@ async function extractDealFromResult(
     isLocal: area.isLocal,
     distance: area.distance,
     distanceMiles: area.distanceMiles,
+    mapsUrl,
     locationLabel: area.label,
     locationNote: area.note,
     verificationLabel: verification.label,
@@ -768,6 +782,7 @@ async function searchPillar(
   location: string,
   stores: string,
   secret: string | null,
+  userId: string,
   zipCode?: string,
   favoriteStores?: string[],
   userLocation?: UserLocation,
@@ -802,6 +817,7 @@ async function searchPillar(
       pillarConfig.label,
       i,
       secret,
+      userId,
       zipCode,
       favoriteStores,
       userLocation,
@@ -1031,6 +1047,7 @@ Deno.serve(async (req: Request) => {
           location,
           stores,
           secret,
+          user.id,
           effectiveZip,
           favoriteStores,
           userLocation,
