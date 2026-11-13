@@ -3,6 +3,7 @@ import { Settings as SettingsIcon, AlertCircle, RotateCcw, BadgeCheck } from 'lu
 import { SearchBar } from '@/components/SearchBar';
 import { ResultsDashboard } from '@/components/ResultsDashboard';
 import { SettingsPanel } from '@/components/SettingsPanel';
+import { AccountMenu } from '@/components/AccountMenu';
 import { PaywallModal } from '@/components/PaywallModal';
 import { TobyMascot } from '@/components/TobyMascot';
 import { searchDealsLive } from '@/utils/search';
@@ -164,13 +165,7 @@ export default function App() {
               </span>
             )}
           </div>
-          <button
-            onClick={() => setSettingsOpen(true)}
-            className="flex items-center gap-2 text-sm text-slate-400 hover:text-emerald-400 transition-colors px-3 py-2 rounded-lg hover:bg-slate-800/50"
-          >
-            <SettingsIcon className="w-4 h-4" />
-            <span className="hidden sm:inline">Settings</span>
-          </button>
+          <AccountMenu onSearchSettings={() => setSettingsOpen(true)} />
         </div>
       </header>
 
