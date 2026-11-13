@@ -311,7 +311,7 @@ export function DealCard({
             className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-400 hover:text-emerald-300 mb-3"
           >
             <MapPin className="w-3.5 h-3.5" />
-            Open in Google Maps{deal.distance ? ` · ${deal.distance}` : ''}
+            Get Directions{deal.distance ? ` · ${deal.distance}` : ''}
           </a>
         )}
 
