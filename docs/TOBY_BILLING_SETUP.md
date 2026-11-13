@@ -29,6 +29,8 @@ Apply the Toby migrations in timestamp order, including:
 - `20261113064750_revoke_unused_get_my_quota_rpc.sql`
 - `20261113064820_restore_authenticated_own_quota_rpc.sql`
 - `20261113065043_secure_invoker_own_quota_lookup.sql`
+- `20261113065247_add_legacy_session_id_default_for_subscriptions.sql`
+- `20261113070000_grant_service_role_unlock_rpcs.sql`
 
 The final migration ensures unpaid/past-due subscriptions revert to the free plan. Canceled subscriptions retain Plus only through their paid period end.
 
