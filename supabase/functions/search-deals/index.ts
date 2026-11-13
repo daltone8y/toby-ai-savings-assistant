@@ -236,10 +236,15 @@ function detectOfferType(content: string): string | undefined {
 function extractPromoCode(content: string): string | undefined {
   // Search snippets often contain navigation labels such as "Promo code: VIEW"
   // rather than an actual merchant-issued code. Never expose these as coupons.
+  // Reject navigation labels and common English words that search snippets
+  // can place after phrases like "promo code:" without naming a real coupon.
   const nonCodes = new Set([
     "VIEW", "CLICK", "SHOP", "APPLY", "CLAIM", "COPY", "CODE", "HERE",
     "MORE", "DETAILS", "OFFER", "DEAL", "NOW", "LINK", "VISIT", "READ",
     "SEE", "BUY", "GET", "SAVE", "COUPON", "PROMO", "REDEEM", "UNLOCK",
+    "FOR", "AND", "THE", "YOU", "YOUR", "OFF", "NEW", "ALL", "ONE",
+    "TWO", "FOUR", "FREE", "USE", "WITH", "FROM", "THIS", "THAT",
+    "OUR", "ARE", "CAN", "NOT", "YES", "NO", "TO", "AT", "IN", "ON",
   ]);
   const patterns = [
     /(?:promo|coupon|code)\s*[:#]\s*([A-Z0-9]{3,20})\b/i,
