@@ -717,11 +717,16 @@ async function extractDealFromResult(
   const content = result.content || "";
   const hostname = extractHostname(result.url);
   const savings = extractSavings(content);
+  const merchant = extractMerchant(result, hostname);
   const extractedCode = extractPromoCode(content);
-  const promoCode = extractedCode;
+  // A merchant/store name is not a coupon code, even when a search snippet
+  // places it after a misleading "promo code" label.
+  const promoCode =
+    extractedCode && extractedCode !== merchant?.trim().toUpperCase()
+      ? extractedCode
+      : undefined;
   const offerType = detectOfferType(content);
   const expirationDate = extractExpirationDate(content);
-  const merchant = extractMerchant(result, hostname);
   const location = detectLocation(result, pillar, zipCode, favoriteStores);
   const area = await assessDealArea(
     content,
@@ -751,10 +756,14 @@ async function extractDealFromResult(
 
   // The code itself never leaves the server: the client gets a sealed handle it
   // can only exchange for the code through unlock-deal.
+  // Only offers with the strongest source evidence may expose a code.
+  // Partially verified candidates remain link-only; they are not redeemable
+  // coupon codes and must not be sent to unlock-deal.
+  const redeemableCode = verification.label === "verified" ? promoCode : undefined;
   const promoRef =
-    extractedCode && secret
+    redeemableCode && secret
       ? await sealJson(secret, {
-          c: extractedCode,
+          c: redeemableCode,
           u: userId,
           f: freeSearchEligible,
           exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
@@ -771,12 +780,12 @@ async function extractDealFromResult(
     estimatedSavings: savings.amount,
     savingsNote: savings.note,
     savingsConfidence: savings.confidence,
-    hasPromo: !!extractedCode,
+    hasPromo: !!redeemableCode,
     promoRef,
     destinationUrl: result.url,
     sourceUrl: result.url,
     sourceName: hostname,
-    steps: buildSteps(result, !!extractedCode, pillarLabel, offerType),
+    steps: buildSteps(result, !!redeemableCode, pillarLabel, offerType),
     isLocal: area.isLocal,
     distance: area.distance,
     distanceMiles: area.distanceMiles,
