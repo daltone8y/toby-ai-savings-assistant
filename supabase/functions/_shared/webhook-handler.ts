@@ -181,49 +181,32 @@ async function upsertSubscription(
   return response.ok;
 }
 
-/** Handles checkout.session.completed for a subscription checkout. */
+/**
+ * Subscription rows are written only from Stripe's subscription lifecycle
+ * events. Checkout-session events can arrive out of order; writing an
+ * incomplete "active" row here could overwrite a subscription.created row
+ * (including its paid-through date) and accidentally grant access forever.
+ */
 async function handleSubscriptionCheckout(
-  doFetch: typeof fetch,
-  deps: WebhookDeps,
+  _doFetch: typeof fetch,
+  _deps: WebhookDeps,
   session: Record<string, unknown>,
 ): Promise<WebhookResult> {
   const userId = asUuid(session.client_reference_id);
   const subscriptionId = str(session.subscription);
-  const customerId = str(session.customer);
-
-  if (!userId) {
-    // Without a user id there is nothing to link the payment to. Acknowledge so
-    // Stripe stops retrying, but make it loud in the logs.
-    console.error("stripe-webhook: subscription checkout without client_reference_id", {
+  if (!userId || !subscriptionId) {
+    console.error("stripe-webhook: subscription checkout missing account linkage", {
       session: str(session.id),
-      customer: customerId,
-      subscription: subscriptionId,
+      hasUserId: Boolean(userId),
+      hasSubscriptionId: Boolean(subscriptionId),
     });
-    return {
-      status: 200,
-      body: { received: true, ignored: "missing_client_reference_id" },
-    };
+    return { status: 200, body: { received: true, ignored: "missing_subscription_linkage" } };
   }
 
-  const row: SubscriptionRow = {
-    user_id: userId,
-    plan: "plus",
-    status: "active",
-    price_id: null,
-    billing_interval: null,
-    stripe_customer_id: customerId,
-    stripe_subscription_id: subscriptionId,
-    current_period_end: null,
-    cancel_at_period_end: false,
-  };
-
-  const written = await upsertSubscription(doFetch, deps, row);
-  if (!written) return failure("Could not record the subscription", 500);
-
-  return {
-    status: 200,
-    body: { received: true, subscription: subscriptionId, user_id: userId },
-  };
+  // The customer.subscription.created/updated event is authoritative for
+  // status, price and current_period_end. Acknowledge checkout without writing
+  // a partial row; Stripe will deliver the lifecycle event separately.
+  return { status: 200, body: { received: true, awaiting: "subscription_lifecycle_event", subscription: subscriptionId, user_id: userId } };
 }
 
 /** Handles customer.subscription.created / updated / deleted. */

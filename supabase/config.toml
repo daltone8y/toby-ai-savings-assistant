@@ -19,3 +19,6 @@ verify_jwt = false
 # exists. Abuse is bounded by an IP rate limit in the handler.
 [functions.claim-license]
 verify_jwt = false
+
+[functions.create-checkout-session]
+verify_jwt = true

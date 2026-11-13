@@ -1,5 +1,6 @@
 import type { UserSettings, SearchResult, Pillar } from '@/types';
 import { getSupabaseAnonKey, getSupabaseUrl } from '@/utils/config';
+import { getSupabaseClient } from '@/utils/supabase';
 
 const PILLAR_LABELS: Record<Pillar, string> = {
   A: 'Coupons & Cash-Back',
@@ -14,8 +15,11 @@ export async function searchDealsLive(
 ): Promise<SearchResult> {
   const supabaseUrl = getSupabaseUrl();
   const anonKey = getSupabaseAnonKey();
+  const supabase = getSupabaseClient();
+  const { data: sessionData } = supabase ? await supabase.auth.getSession() : { data: { session: null } };
+  const accessToken = sessionData.session?.access_token;
 
-  if (!supabaseUrl || !anonKey) {
+  if (!supabaseUrl || !anonKey || !accessToken) {
     throw new Error(
       'Live search is not configured on this deployment. The Supabase URL and anon key are missing from the runtime configuration.',
     );
@@ -24,7 +28,8 @@ export async function searchDealsLive(
   const response = await fetch(`${supabaseUrl}/functions/v1/search-deals`, {
     method: 'POST',
     headers: {
-      Authorization: `Bearer ${anonKey}`,
+      Authorization: `Bearer ${accessToken}`,
+      apikey: anonKey,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
