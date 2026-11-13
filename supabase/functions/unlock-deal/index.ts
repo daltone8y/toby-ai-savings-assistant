@@ -158,7 +158,7 @@ Deno.serve(async (req: Request) => {
 
     // Validate the caller's identity before attempting to decrypt a promo
     // reference. The browser's public anon key is not a signed-in user.
-    const accessToken = (req.headers.get("Authorization") || "").replace(/^Bearer\\s+/i, "").trim();
+    const accessToken = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
     let authenticatedUserId: string | null = null;
     let subscriberValid = false;
     if (accessToken) {
