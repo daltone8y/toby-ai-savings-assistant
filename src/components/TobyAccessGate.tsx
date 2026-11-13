@@ -18,7 +18,7 @@ export function TobyAccessGate({ children }: Props) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [checking, setChecking] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [mode, setMode] = useState<'signin' | 'signup'>('signup');
+  const [mode, setMode] = useState<'signin' | 'signup' | 'forgot' | 'reset'>('signup');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [firstName, setFirstName] = useState('');
@@ -65,10 +65,15 @@ export function TobyAccessGate({ children }: Props) {
       else setChecking(false);
     });
 
-    const { data: listener } = client.auth.onAuthStateChange((_event, nextSession) => {
+    const { data: listener } = client.auth.onAuthStateChange((event, nextSession) => {
       if (!alive) return;
       setSession(nextSession);
       setError('');
+      if (event === 'PASSWORD_RECOVERY') {
+        setMode('reset');
+        setChecking(false);
+        return;
+      }
       if (nextSession?.user) {
         setChecking(true);
         void loadProfile(nextSession.user.id);
@@ -85,7 +90,17 @@ export function TobyAccessGate({ children }: Props) {
     if (!client) return;
     setError(''); setMessage(''); setSaving(true);
     try {
-      if (mode === 'signup') {
+      if (mode === 'forgot') {
+        const { error: authError } = await client.auth.resetPasswordForEmail(email.trim(), { redirectTo: `${window.location.origin}/` });
+        if (authError) throw authError;
+        setMessage('If an account exists for that email, a password reset link has been sent. Check your inbox.');
+      } else if (mode === 'reset') {
+        const { error: authError } = await client.auth.updateUser({ password });
+        if (authError) throw authError;
+        setPassword('');
+        setMode('signin');
+        setMessage('Password updated successfully. You can continue into Toby.');
+      } else if (mode === 'signup') {
         const { data, error: authError } = await client.auth.signUp({ email: email.trim(), password });
         if (authError) throw authError;
         if (!data.session) setMessage('Check your email for the confirmation link, then return here to sign in.');
@@ -129,6 +144,19 @@ export function TobyAccessGate({ children }: Props) {
     </div>
   );
 
+  if (mode === 'reset') return (
+    <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-5">
+      <form onSubmit={submitAuth} className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-6 space-y-4">
+        <h1 className="text-2xl font-bold text-center">Choose a new password</h1>
+        <p className="text-slate-400 text-sm text-center">Enter a new password for your Toby account.</p>
+        <label className="block text-sm text-slate-300">New password<input required minLength={8} type="password" autoComplete="new-password" value={password} onChange={e=>setPassword(e.target.value)} className="mt-1 w-full rounded-lg bg-slate-800 border border-slate-700 p-3 text-white" /></label>
+        {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
+        {message && <p className="text-sm text-emerald-300">{message}</p>}
+        <button disabled={saving} className="w-full rounded-lg bg-emerald-500 disabled:opacity-60 py-3 font-bold text-slate-950">{saving ? 'Saving…' : 'Save new password'}</button>
+      </form>
+    </div>
+  );
+
   if (checking) return <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center">Loading Toby…</div>;
 
   if (!session) return (
@@ -136,15 +164,17 @@ export function TobyAccessGate({ children }: Props) {
       <form onSubmit={submitAuth} className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-6 space-y-4">
         <div className="text-center"><h1 className="text-3xl font-bold">Welcome to Toby</h1>
           <p className="text-slate-400 mt-2">Sign in or create your free account to start finding savings.</p></div>
-        <div className="grid grid-cols-2 gap-2">
+        {mode !== 'forgot' && <div className="grid grid-cols-2 gap-2">
           <button type="button" onClick={() => {setMode('signup');setError('');setMessage('');}} className={mode === 'signup' ? 'rounded-lg bg-emerald-500 text-slate-950 py-2 font-semibold' : 'rounded-lg bg-slate-800 py-2 text-slate-300'}>Create account</button>
           <button type="button" onClick={() => {setMode('signin');setError('');setMessage('');}} className={mode === 'signin' ? 'rounded-lg bg-emerald-500 text-slate-950 py-2 font-semibold' : 'rounded-lg bg-slate-800 py-2 text-slate-300'}>Sign in</button>
-        </div>
+        </div>}
         <label className="block text-sm text-slate-300">Email<input required type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} className="mt-1 w-full rounded-lg bg-slate-800 border border-slate-700 p-3 text-white" /></label>
-        <label className="block text-sm text-slate-300">Password<input required minLength={8} type="password" autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} value={password} onChange={e=>setPassword(e.target.value)} className="mt-1 w-full rounded-lg bg-slate-800 border border-slate-700 p-3 text-white" /><span className="text-xs text-slate-500">At least 8 characters.</span></label>
+        {mode !== 'forgot' && <label className="block text-sm text-slate-300">Password<input required minLength={8} type="password" autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} value={password} onChange={e=>setPassword(e.target.value)} className="mt-1 w-full rounded-lg bg-slate-800 border border-slate-700 p-3 text-white" /><span className="text-xs text-slate-500">At least 8 characters.</span></label>}
         {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
         {message && <p className="text-sm text-emerald-300">{message}</p>}
-        <button disabled={saving} className="w-full rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 py-3 font-bold text-slate-950">{saving ? 'Please wait…' : mode === 'signup' ? 'Create free account' : 'Sign in'}</button>
+        <button disabled={saving} className="w-full rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 py-3 font-bold text-slate-950">{saving ? 'Please wait…' : mode === 'signup' ? 'Create free account' : mode === 'forgot' ? 'Send reset link' : 'Sign in'}</button>
+        {mode === 'signin' && <button type="button" onClick={() => {setMode('forgot');setError('');setMessage('');}} className="w-full text-sm text-emerald-300 py-1">Forgot password?</button>}
+        {mode === 'forgot' && <button type="button" onClick={() => {setMode('signin');setError('');setMessage('');}} className="w-full text-sm text-slate-400 py-1">Back to sign in</button>}
       </form>
     </div>
   );
