@@ -720,7 +720,7 @@ async function extractDealFromResult(
       ? `${cleanTitle(result.title)}, ${userLocation.city}, ${userLocation.state}`
       : '';
   const mapsUrl = area.isLocal && mapsQuery
-    ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapsQuery)}`
+    ? `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(mapsQuery)}`
     : undefined;
 
   const verification = assessVerification(
