@@ -2,6 +2,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { jsonResponse, resolveCors } from "../_shared/cors.ts";
 import { fingerprint, getUnlockSecret, openJson, sealJson } from "../_shared/crypto.ts";
 import { clientIp, consumeRateLimit } from "../_shared/rateLimit.ts";
+import { readQuota } from "../_shared/quota.ts";
 
 /**
  * unlock-deal — the only place a promo code is ever released.
@@ -28,6 +29,7 @@ interface PassToken {
 
 interface PromoPayload {
   c?: string;
+  u?: string;
   exp?: number;
 }
 
@@ -138,18 +140,25 @@ Deno.serve(async (req: Request) => {
     // Legacy lifetime keys remain supported for existing purchasers.
     const accessToken = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
     let subscriberValid = false;
+    let freeSearchValid = false;
+    let authenticatedUserId: string | null = null;
     if (accessToken) {
       const anonKey = Deno.env.get("SUPABASE_ANON_KEY") || "";
       if (anonKey) {
         const authClient = createClient(supabaseUrl, anonKey);
         const { data: userData, error: authError } = await authClient.auth.getUser(accessToken);
         if (!authError && userData.user) {
+          authenticatedUserId = userData.user.id;
+          const quota = await readQuota(supabase, userData.user.id);
+          freeSearchValid = Boolean(
+            quota && quota.plan === "free" && quota.used >= 1 && quota.used <= 5
+          );
           const { data: plan, error: planError } = await supabase.rpc("effective_plan", { p_user_id: userData.user.id });
           subscriberValid = !planError && plan === "plus";
         }
       }
     }
-    if (!legacyPassValid && !subscriberValid) {
+    if (!legacyPassValid && !subscriberValid && !freeSearchValid) {
       return jsonResponse(
         { error: "Toby Plus is required to reveal promo codes. Please subscribe or use an existing lifetime license." },
         401,
@@ -157,7 +166,7 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    const bucket = `unlock:promo:${await fingerprint(`${ip}:${rawToken.slice(-24)}`)}`;
+    const bucket = `unlock:promo:${await fingerprint(`${ip}:${authenticatedUserId || rawToken.slice(-24)}`)}`;
     const allowed = await consumeRateLimit(supabase, bucket, 120, 60 * 60);
     if (!allowed) {
       return jsonResponse(
@@ -169,6 +178,13 @@ Deno.serve(async (req: Request) => {
 
     const promo = await openJson<PromoPayload>(secret, promoRef);
     const promoCode = typeof promo?.c === "string" ? promo.c : "";
+    if (freeSearchValid && promo?.u !== authenticatedUserId) {
+      return jsonResponse(
+        { error: "This free coupon belongs to a different account. Sign in with the account that made the search." },
+        403,
+        cors,
+      );
+    }
     if (!promoCode) {
       return jsonResponse({ error: "No promo code is available for this deal." }, 404, cors);
     }
