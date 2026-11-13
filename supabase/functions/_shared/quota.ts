@@ -1,5 +1,5 @@
 /**
- * Monthly search-allowance bookkeeping.
+ * Free-trial lifetime and Toby Plus monthly search-allowance bookkeeping.
  *
  * The counting itself happens inside Postgres (`reserve_search_quota`) so two
  * concurrent searches can never both take the last free search. This module
@@ -17,7 +17,8 @@ export interface QuotaSnapshot {
   /** First day of the current calendar month (UTC), ISO date. */
   periodStart: string;
   /** First day of the next calendar month (UTC), ISO date. */
-  periodEnd: string;
+  periodEnd: string | null;
+  periodType: 'lifetime' | 'monthly';
 }
 
 function asNumber(value: unknown, fallback = 0): number {
@@ -47,7 +48,8 @@ export function normalizeQuota(raw: unknown): QuotaSnapshot | null {
     used,
     remaining,
     periodStart: asDate(record.period_start ?? record.periodStart),
-    periodEnd: asDate(record.period_end ?? record.periodEnd),
+    periodEnd: record.periodEnd == null && record.period_end == null ? null : asDate(record.period_end ?? record.periodEnd),
+    periodType: record.periodType === 'lifetime' ? 'lifetime' : 'monthly',
   };
 }
 
@@ -91,8 +93,9 @@ export async function reserveSearch(
 export async function releaseSearch(
   client: SupabaseClient,
   userId: string,
+  plan: PlanId,
 ): Promise<QuotaSnapshot | null> {
-  const { data, error } = await client.rpc("release_search_quota", { p_user_id: userId });
+  const { data, error } = await client.rpc("release_search_quota", { p_user_id: userId, p_plan: plan });
   if (error) throw new Error(`quota release failed: ${error.message}`);
   return normalizeQuota(data);
 }
