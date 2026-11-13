@@ -18,6 +18,7 @@ export function TobyAccessGate({ children }: Props) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [checking, setChecking] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [profileLoadFailed, setProfileLoadFailed] = useState(false);
   const [mode, setMode] = useState<'signin' | 'signup' | 'forgot' | 'reset'>('signup');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -32,6 +33,7 @@ export function TobyAccessGate({ children }: Props) {
   useEffect(() => {
     if (!client) { setChecking(false); return; }
     let alive = true;
+    let activeUserId: string | null = null;
     const loadProfile = async (userId: string) => {
       const { data, error: profileError } = await client
         .from('profiles')
@@ -40,11 +42,13 @@ export function TobyAccessGate({ children }: Props) {
         .maybeSingle();
       if (!alive) return;
       if (profileError) {
-        setError('We could not load your Toby profile. Please try again.');
+        setProfileLoadFailed(true);
+        setError('We could not load your Toby profile. Please try again before saving changes.');
         setChecking(false);
         return;
       }
       const saved = data as Profile | null;
+      setProfileLoadFailed(false);
       setProfile(saved);
       if (saved) {
         setFirstName(saved.first_name || '');
@@ -60,6 +64,7 @@ export function TobyAccessGate({ children }: Props) {
       if (!alive) return;
       if (sessionError) setError('We could not restore your sign-in. Please sign in again.');
       const current = data.session;
+      activeUserId = current?.user.id ?? null;
       setSession(current);
       if (current?.user) void loadProfile(current.user.id);
       else setChecking(false);
@@ -67,6 +72,17 @@ export function TobyAccessGate({ children }: Props) {
 
     const { data: listener } = client.auth.onAuthStateChange((event, nextSession) => {
       if (!alive) return;
+      const nextUserId = nextSession?.user.id ?? null;
+      if (nextUserId !== activeUserId) {
+        setProfile(null);
+        setFirstName('');
+        setLastName('');
+        setCity('');
+        setState('');
+        setStreetAddress('');
+        setProfileLoadFailed(false);
+      }
+      activeUserId = nextUserId;
       setSession(nextSession);
       setError('');
       if (event === 'PASSWORD_RECOVERY') {
@@ -81,6 +97,12 @@ export function TobyAccessGate({ children }: Props) {
         queueMicrotask(() => { void loadProfile(nextSession.user.id); });
       } else {
         setProfile(null);
+        setFirstName('');
+        setLastName('');
+        setCity('');
+        setState('');
+        setStreetAddress('');
+        setProfileLoadFailed(false);
         setChecking(false);
       }
     });
@@ -118,7 +140,7 @@ export function TobyAccessGate({ children }: Props) {
 
   const saveProfile = async (event: FormEvent) => {
     event.preventDefault();
-    if (!client || !session?.user) return;
+    if (!client || !session?.user || profileLoadFailed) return;
     setError(''); setMessage(''); setSaving(true);
     try {
       const values = {

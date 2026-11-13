@@ -86,7 +86,7 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: "That license key doesn't look right." }, 400, cors);
     }
 
-    const bucket = `unlock:license:${await fingerprint(`${ip}:${licenseKey.toLowerCase()}`)}`;
+    const bucket = `unlock:license:ip:${await fingerprint(ip)}`;
     const allowed = await consumeRateLimit(supabase, bucket, 8, 15 * 60);
     if (!allowed) {
       return jsonResponse(

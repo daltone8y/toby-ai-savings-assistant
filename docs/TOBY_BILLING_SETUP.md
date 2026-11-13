@@ -2,6 +2,10 @@
 
 The application code now uses Stripe Checkout Sessions created server-side for the signed-in Toby user. Do not use the old generic lifetime payment link for new subscriptions.
 
+## Test-mode Stripe setup
+
+Run `npm run setup:plans` with a Stripe test-mode key to ensure the Toby Plus $4.99/month recurring price exists and extend the existing webhook subscriptions. The script does not create payment links or deactivate unrelated Stripe prices or links. Copy its `STRIPE_PRICE_MONTHLY` output into the Supabase Edge Function secrets. The app uses authenticated Checkout Sessions; it does not use standalone payment-link environment variables.
+
 ## Supabase Edge Function secrets
 
 Set these secrets in the Toby Supabase project before deploying the edge functions:
@@ -25,6 +29,8 @@ Apply the Toby migrations in timestamp order, including:
 - `20261113064750_revoke_unused_get_my_quota_rpc.sql`
 - `20261113064820_restore_authenticated_own_quota_rpc.sql`
 - `20261113065043_secure_invoker_own_quota_lookup.sql`
+- `20261113065247_add_legacy_session_id_default_for_subscriptions.sql`
+- `20261113070000_grant_service_role_unlock_rpcs.sql`
 
 The final migration ensures unpaid/past-due subscriptions revert to the free plan. Canceled subscriptions retain Plus only through their paid period end.
 

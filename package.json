@@ -9,10 +9,10 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.app.json",
-    "check:extraction": "tsx scripts/check-extraction.ts",
+    "check:extraction": "npx --yes tsx scripts/check-extraction.ts",
     "check:paywall": "node scripts/check-paywall.mjs",
-    "check:stripe": "tsx scripts/check-stripe-issuer.ts",
-    "setup:stripe": "tsx scripts/setup-stripe-test.ts"
+    "check:stripe": "npx --yes tsx scripts/check-stripe-issuer.ts",
+    "setup:plans": "npx --yes tsx scripts/setup-stripe-plans.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.57.4",

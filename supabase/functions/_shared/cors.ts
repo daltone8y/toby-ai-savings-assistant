@@ -7,6 +7,10 @@
  * (server-to-server, curl) are not subject to CORS at all.
  */
 
+const PRODUCTION_ORIGINS = [
+  "https://toby-ai-savings-assistant.pages.dev",
+];
+
 const DEV_ORIGINS = [
   "http://localhost:5173",
   "http://localhost:4173",
@@ -22,7 +26,7 @@ export function allowedOrigins(): string[] {
     .map((value) => value.trim().replace(/\/+$/, ""))
     .filter(Boolean);
 
-  return [...new Set([...configured, ...DEV_ORIGINS])];
+  return [...new Set([...PRODUCTION_ORIGINS, ...configured, ...DEV_ORIGINS])];
 }
 
 /**

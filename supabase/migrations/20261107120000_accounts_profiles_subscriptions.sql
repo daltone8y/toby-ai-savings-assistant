@@ -86,6 +86,11 @@ create table if not exists public.subscriptions (
   updated_at timestamptz not null default now()
 );
 
+-- A pre-existing legacy subscriptions table may not have these newer Stripe columns.
+alter table public.subscriptions
+  add column if not exists stripe_customer_id text,
+  add column if not exists stripe_subscription_id text;
+
 create index if not exists subscriptions_stripe_customer_idx
   on public.subscriptions (stripe_customer_id);
 create index if not exists subscriptions_stripe_subscription_idx

@@ -10,10 +10,23 @@ alter table public.subscriptions
   add column if not exists cancel_at_period_end boolean not null default false,
   add column if not exists updated_at timestamptz not null default now();
 
-update public.subscriptions
-set stripe_customer_id = coalesce(stripe_customer_id, customer_id),
-    stripe_subscription_id = coalesce(stripe_subscription_id, subscription_id)
-where stripe_customer_id is null or stripe_subscription_id is null;
+-- Copy legacy Stripe identifiers only when those legacy columns exist.
+do $
+begin
+  if exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'subscriptions' and column_name = 'customer_id'
+  ) then
+    execute 'update public.subscriptions set stripe_customer_id = coalesce(stripe_customer_id, customer_id) where stripe_customer_id is null';
+  end if;
+  if exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'subscriptions' and column_name = 'subscription_id'
+  ) then
+    execute 'update public.subscriptions set stripe_subscription_id = coalesce(stripe_subscription_id, subscription_id) where stripe_subscription_id is null';
+  end if;
+end;
+$;
 
 create unique index if not exists subscriptions_user_id_unique_idx on public.subscriptions(user_id);
 create index if not exists subscriptions_stripe_customer_idx on public.subscriptions(stripe_customer_id);

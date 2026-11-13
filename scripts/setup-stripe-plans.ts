@@ -3,15 +3,12 @@
  *
  * What it does (all idempotent — safe to re-run):
  *   1. Ensures the "Toby Plus" product exists.
- *   2. Ensures the two recurring prices exist:
- *        $4.99 / month   (lookup key: toby_plus_monthly)
- *        $39.99 / year   (lookup key: toby_plus_annual)
- *   3. Ensures one payment link per price and prints both URLs.
- *   4. Extends the existing stripe-webhook endpoint so it also receives the
- *      subscription lifecycle events (created / updated / deleted / invoice
- *      payment failed) used to grant and expire Plus access.
- *   5. Deactivates the legacy one-time $4.99 "Lifetime" price and its payment
- *      link, so the old lifetime offer can no longer be purchased.
+ *   2. Ensures the $4.99/month Toby Plus recurring price exists.
+ *   3. Extends the existing stripe-webhook endpoint with subscription lifecycle
+ *      events used to grant and expire Plus access.
+ *
+ * This script does not create payment links or deactivate existing prices or
+ * links. Checkout is created by the authenticated app using STRIPE_PRICE_MONTHLY.
  *
  * Requires env:
  *   STRIPE_SECRET_KEY - sk_test_... or rk_test_... (live keys are refused)
@@ -33,15 +30,17 @@ const CURRENCY = "usd";
 
 interface PlanSpec {
   key: string;
-  interval: "month" | "year";
+  interval: "month";
   amount: number;
   nickname: string;
 }
 
-const PLANS: PlanSpec[] = [
-  { key: "toby_plus_monthly", interval: "month", amount: 499, nickname: "Toby Plus Monthly" },
-  { key: "toby_plus_annual", interval: "year", amount: 3999, nickname: "Toby Plus Annual" },
-];
+const MONTHLY_PLAN: PlanSpec = {
+  key: "toby_plus_monthly",
+  interval: "month",
+  amount: 499,
+  nickname: "Toby Plus Monthly",
+};
 
 /** Events the webhook needs to grant, extend and expire Plus access. */
 const WEBHOOK_EVENTS = [
@@ -138,34 +137,6 @@ async function ensurePrice(productId: string, spec: PlanSpec): Promise<string> {
   return created.id;
 }
 
-async function ensurePaymentLink(priceId: string, spec: PlanSpec): Promise<string> {
-  const links = await stripe("/payment_links?limit=100&active=true");
-  const existing = (links?.data ?? []).find(
-    (l: any) =>
-      l?.metadata?.[`${MARKER}_interval`] === spec.interval &&
-      (l?.line_items?.data ?? []).some((item: any) => item?.price?.id === priceId),
-  );
-  if (existing?.url) {
-    console.log(`  link ${spec.interval}: reusing ${existing.url}`);
-    return existing.url;
-  }
-  const link = await stripe("/payment_links", {
-    method: "POST",
-    form: {
-      "line_items[0][price]": priceId,
-      "line_items[0][quantity]": "1",
-      [`metadata[${MARKER}]`]: "1",
-      [`metadata[${MARKER}_interval]`]: spec.interval,
-      "after_completion[type]": "hosted_confirmation",
-      "after_completion[hosted_confirmation][custom_message]":
-        "Thanks for subscribing to Toby Plus. Return to the app and sign in with the same email to see your 50 monthly searches.",
-    },
-  });
-  if (!link?.url) throw new Error("Stripe did not return a payment link URL.");
-  console.log(`  link ${spec.interval}: created ${link.url}`);
-  return link.url;
-}
-
 async function extendWebhook(): Promise<void> {
   const list = await stripe("/webhook_endpoints?limit=100");
   const endpoint = (list?.data ?? []).find(
@@ -196,58 +167,28 @@ async function extendWebhook(): Promise<void> {
   console.log(`  endpoint ${endpoint.id}: added ${missing.join(", ")}`);
 }
 
-async function retireLegacyLifetime(): Promise<void> {
-  const prices = await stripe("/prices?limit=100&active=true");
-  const legacy = (prices?.data ?? []).filter((p: any) => p?.recurring === null);
-  for (const price of legacy) {
-    await stripe(`/prices/${price.id}`, { method: "POST", form: { active: "false" } });
-    console.log(`  deactivated one-time price ${price.id} (${price.unit_amount} ${price.currency})`);
-  }
-
-  const links = await stripe("/payment_links?limit=100&active=true");
-  for (const link of links?.data ?? []) {
-    const isPlanLink = link?.metadata?.[MARKER] === "1";
-    if (isPlanLink) continue;
-    await stripe(`/payment_links/${link.id}`, { method: "POST", form: { active: "false" } });
-    console.log(`  deactivated legacy payment link ${link.id} (${link.url})`);
-  }
-}
-
 async function main(): Promise<void> {
   section("Preconditions");
   if (!STRIPE_KEY) fail("STRIPE_SECRET_KEY is not set.");
   if (STRIPE_KEY.startsWith("sk_live_") || STRIPE_KEY.startsWith("rk_live_")) {
     fail("Refusing to run with a LIVE key. Use a test-mode key.");
   }
+  if (!/^(sk|rk)_test_/.test(STRIPE_KEY)) {
+    fail("STRIPE_SECRET_KEY must be a Stripe test-mode key.");
+  }
   console.log(`  key: ${STRIPE_KEY.slice(0, 7)}... (test mode)`);
 
-  section("Product and recurring prices");
+  section("Toby Plus monthly recurring price");
   const productId = await ensureProduct();
-  const priceIds: Record<string, string> = {};
-  for (const spec of PLANS) {
-    priceIds[spec.interval] = await ensurePrice(productId, spec);
-  }
-
-  section("Payment links");
-  const linkUrls: Record<string, string> = {};
-  for (const spec of PLANS) {
-    linkUrls[spec.interval] = await ensurePaymentLink(priceIds[spec.interval], spec);
-  }
+  const monthlyPriceId = await ensurePrice(productId, MONTHLY_PLAN);
 
   section("Webhook events");
   await extendWebhook();
 
-  section("Retire the legacy one-time lifetime offer");
-  await retireLegacyLifetime();
-
   section("Done — runtime configuration");
-  console.log(`  STRIPE_PRICE_MONTHLY=${priceIds.month}`);
-  console.log(`  STRIPE_PRICE_ANNUAL=${priceIds.year}`);
-  console.log(`  STRIPE_LINK_MONTHLY=${linkUrls.month}`);
-  console.log(`  STRIPE_LINK_ANNUAL=${linkUrls.year}`);
-  console.log("\n  Set the two links as VITE_STRIPE_LINK_MONTHLY / VITE_STRIPE_LINK_ANNUAL");
-  console.log("  (or STRIPE_LINK_MONTHLY / STRIPE_LINK_ANNUAL at runtime) so the app");
-  console.log("  can send buyers to the right checkout.");
+  console.log(`  STRIPE_PRICE_MONTHLY=${monthlyPriceId}`);
+  console.log("  Add this Price ID to Supabase Edge Function secrets as STRIPE_PRICE_MONTHLY.");
+  console.log("  Existing unrelated Stripe prices and payment links were left untouched.");
 }
 
 main().catch((error) => {
