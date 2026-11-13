@@ -8,6 +8,7 @@
  */
 
 import { getSupabaseAnonKey, getSupabaseUrl } from '@/utils/config';
+import { getSupabaseClient } from '@/utils/supabase';
 
 const TOKEN_KEY = 'toby_unlock_token';
 const EXPIRES_KEY = 'toby_unlock_expires';
@@ -146,17 +147,18 @@ export async function claimLicenseForSession(sessionId: string): Promise<string>
 /** Exchanges an opaque promo reference for the actual promo code. */
 export async function fetchPromoCode(promoRef: string): Promise<string> {
   const stored = readUnlockToken();
-  if (!stored) {
-    throw new Error('Your lifetime pass is not active. Unlock with your license key first.');
+  const client = getSupabaseClient();
+  const { data } = client ? await client.auth.getSession() : { data: { session: null } };
+  const accessToken = data.session?.access_token;
+  if (!stored && !accessToken) {
+    throw new Error('Sign in and subscribe to Toby Plus to reveal promo codes.');
   }
 
-  const payload = await callUnlockFunction(
-    { action: 'promo', promoRef },
-    { 'X-Unlock-Token': stored.token },
-  );
-
+  const headers: Record<string, string> = {};
+  if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+  if (stored) headers['X-Unlock-Token'] = stored.token;
+  const payload = await callUnlockFunction({ action: 'promo', promoRef }, headers);
   const code = typeof payload.promoCode === 'string' ? payload.promoCode : '';
   if (!code) throw new Error('No promo code is available for this deal.');
-
   return code;
 }
