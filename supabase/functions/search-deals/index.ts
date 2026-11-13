@@ -245,6 +245,9 @@ function extractPromoCode(content: string): string | undefined {
     "FOR", "AND", "THE", "YOU", "YOUR", "OFF", "NEW", "ALL", "ONE",
     "TWO", "FOUR", "FREE", "USE", "WITH", "FROM", "THIS", "THAT",
     "OUR", "ARE", "CAN", "NOT", "YES", "NO", "TO", "AT", "IN", "ON",
+    // Generic words commonly mislabeled as codes in search-result snippets.
+    "ONLINE", "STORE", "MEMBER", "EXTRA", "SPECIAL", "TODAY", "AVAILABLE",
+    "EXCLUSIVE", "SELECT", "CLICKING", "SHOPPING", "ORDER", "ORDERS", "WEBSITE",
   ]);
   const patterns = [
     /(?:promo|coupon|code)\s*[:#]\s*([A-Z0-9]{3,20})\b/i,
