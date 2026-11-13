@@ -29,6 +29,7 @@ export async function searchDealsLive(
     method: 'POST',
     headers: {
       Authorization: `Bearer ${accessToken}`,
+      apikey: anonKey,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
