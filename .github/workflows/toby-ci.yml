@@ -3,10 +3,13 @@ name: Toby CI
 on:
   pull_request:
     branches:
+      - main
       - appjet
       - vercel/install-and-configure-vercel-w-23cxdm
   push:
     branches:
+      - main
+      - appjet
       - toby/auth-profile-onboarding
 
 permissions:
