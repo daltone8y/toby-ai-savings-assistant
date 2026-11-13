@@ -76,7 +76,9 @@ export function TobyAccessGate({ children }: Props) {
       }
       if (nextSession?.user) {
         setChecking(true);
-        void loadProfile(nextSession.user.id);
+        // Defer Supabase reads until after the auth callback returns. Calling
+        // another Supabase API from inside onAuthStateChange can deadlock.
+        queueMicrotask(() => { void loadProfile(nextSession.user.id); });
       } else {
         setProfile(null);
         setChecking(false);
