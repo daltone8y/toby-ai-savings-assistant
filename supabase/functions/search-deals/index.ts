@@ -1031,7 +1031,7 @@ Deno.serve(async (req: Request) => {
     const areaLabel = describeUserArea(userLocation);
     const location = areaLabel ? `near ${areaLabel}` : "near me";
 
-    // 4. Claim one search from this month's allowance BEFORE any paid Tavily
+    // 4. Claim one search from the account's free lifetime trial or this month's Plus allowance BEFORE any paid Tavily
     //    call. The Postgres function is atomic, so two tabs cannot both spend
     //    the same last search.
     let reservation: Reservation;
@@ -1054,8 +1054,10 @@ Deno.serve(async (req: Request) => {
       return jsonResponse(
         {
           error: quota
-            ? `You've used all ${quota.limit} searches your plan includes this month.`
-            : "You've used all your searches for this month.",
+            ? quota.plan === "free"
+              ? "You've used your five free searches. Subscribe to Toby Plus for 50 searches each month."
+              : `You've used all ${quota.limit} searches your plan includes this month.`
+            : "You've used all your searches for this allowance.",
           code: "search_limit_reached",
           quota,
           area: areaLabel || null,
@@ -1071,7 +1073,7 @@ Deno.serve(async (req: Request) => {
       if (!charged) return;
       charged = false;
       try {
-        await releaseSearch(supabase, user.id);
+        await releaseSearch(supabase, user.id, reservation.quota.plan);
       } catch (releaseError) {
         console.error(
           "quota release failed",
@@ -1170,9 +1172,13 @@ Deno.serve(async (req: Request) => {
     const quota = quotaSnapshot ? toQuotaView(quotaSnapshot) : null;
     const limitNotice = quota
       ? quota.remaining === 0
-        ? `That was your last search this month. Your allowance resets on ${quota.periodEnd}.`
+        ? quota.periodType === "lifetime"
+          ? "That was your fifth free search. Subscribe to Toby Plus for 50 searches each month."
+          : `That was your last search this month. Your allowance resets on ${quota.periodEnd}.`
         : isApproachingLimit(quota.plan, quota.remaining)
-          ? `You have ${quota.remaining} of ${quota.limit} searches left this month.`
+          ? quota.periodType === "lifetime"
+            ? `You have ${quota.remaining} of your 5 free searches left.`
+            : `You have ${quota.remaining} of ${quota.limit} searches left this month.`
           : null
       : null;
 
