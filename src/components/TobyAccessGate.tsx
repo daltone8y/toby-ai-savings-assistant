@@ -33,6 +33,7 @@ export function TobyAccessGate({ children }: Props) {
   useEffect(() => {
     if (!client) { setChecking(false); return; }
     let alive = true;
+    let activeUserId: string | null = null;
     const loadProfile = async (userId: string) => {
       const { data, error: profileError } = await client
         .from('profiles')
@@ -63,6 +64,7 @@ export function TobyAccessGate({ children }: Props) {
       if (!alive) return;
       if (sessionError) setError('We could not restore your sign-in. Please sign in again.');
       const current = data.session;
+      activeUserId = current?.user.id ?? null;
       setSession(current);
       if (current?.user) void loadProfile(current.user.id);
       else setChecking(false);
@@ -70,6 +72,17 @@ export function TobyAccessGate({ children }: Props) {
 
     const { data: listener } = client.auth.onAuthStateChange((event, nextSession) => {
       if (!alive) return;
+      const nextUserId = nextSession?.user.id ?? null;
+      if (nextUserId !== activeUserId) {
+        setProfile(null);
+        setFirstName('');
+        setLastName('');
+        setCity('');
+        setState('');
+        setStreetAddress('');
+        setProfileLoadFailed(false);
+      }
+      activeUserId = nextUserId;
       setSession(nextSession);
       setError('');
       if (event === 'PASSWORD_RECOVERY') {
