@@ -3,6 +3,7 @@ name: Toby CI
 on:
   pull_request:
     branches:
+      - appjet
       - vercel/install-and-configure-vercel-w-23cxdm
   push:
     branches:
