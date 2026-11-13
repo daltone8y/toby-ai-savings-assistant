@@ -763,10 +763,15 @@ async function extractDealFromResult(
 
   // The code itself never leaves the server: the client gets a sealed handle it
   // can only exchange for the code through unlock-deal.
-  // Only offers with the strongest source evidence may expose a code.
-  // Partially verified candidates remain link-only; they are not redeemable
-  // coupon codes and must not be sent to unlock-deal.
-  const redeemableCode = verification.label === "verified" ? promoCode : undefined;
+  // A code is revealable only when extraction found an explicit merchant-style
+  // code pattern AND the same source describes a concrete offer type. This
+  // includes partially verified offers (for example, a stated code and % off
+  // where the source omits an exact dollar amount). Keep the verification badge
+  // honest; do not require a dollar amount to reveal an explicitly sourced code.
+  // General savings advice (pillar D) can never create a redeemable code.
+  const redeemableCode = promoCode && offerType && pillar !== "D"
+    ? promoCode
+    : undefined;
   const promoRef =
     redeemableCode && secret
       ? await sealJson(secret, {
