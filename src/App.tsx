@@ -7,6 +7,7 @@ import { SettingsPanel } from '@/components/SettingsPanel';
 import { PaywallModal } from '@/components/PaywallModal';
 import { TobyMascot } from '@/components/TobyMascot';
 import { searchDealsLive } from '@/utils/search';
+import { getSupabaseClient } from '@/utils/supabase';
 import { loadSettings } from '@/utils/storage';
 import { hasActivePass, claimLicenseForSession, redeemLicenseKey } from '@/utils/unlock';
 import type { SearchResult, PaywallTrigger, UserSettings } from '@/types';
@@ -34,6 +35,36 @@ export default function App() {
   // be saved. Runs at most once per page load.
   const [claimNotice, setClaimNotice] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const claimRan = useRef(false);
+
+  // Restore paid status from the server after sign-in and after Stripe returns.
+  useEffect(() => {
+    let alive = true;
+    const client = getSupabaseClient();
+    if (!client) return;
+    const params = new URLSearchParams(window.location.search);
+    const billingSuccess = params.get('billing') === 'success';
+    if (params.has('billing')) {
+      const cleaned = new URL(window.location.href);
+      cleaned.searchParams.delete('billing');
+      window.history.replaceState({}, '', cleaned.toString());
+    }
+
+    void (async () => {
+      const attempts = billingSuccess ? 8 : 1;
+      for (let attempt = 0; attempt < attempts && alive; attempt += 1) {
+        const { data: sessionData } = await client.auth.getSession();
+        if (sessionData.session) {
+          const { data: quota } = await client.rpc('get_my_quota');
+          if (quota?.plan === 'plus') {
+            if (alive) setUnlocked(true);
+            return;
+          }
+        }
+        if (attempt + 1 < attempts) await new Promise(resolve => setTimeout(resolve, 1500));
+      }
+    })();
+    return () => { alive = false; };
+  }, []);
 
   useEffect(() => {
     if (claimRan.current || typeof window === 'undefined') return;
