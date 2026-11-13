@@ -20,6 +20,11 @@ Apply the Toby migrations in timestamp order, including:
 - `20261107120000_accounts_profiles_subscriptions.sql`
 - `20261113000000_toby_profiles.sql`
 - `20261113010000_toby_plus_entitlement.sql`
+- `20261113064355_toby_search_quota_subscription_compat.sql`
+- `20261113064401_secure_toby_quota_function_search_paths.sql`
+- `20261113064750_revoke_unused_get_my_quota_rpc.sql`
+- `20261113064820_restore_authenticated_own_quota_rpc.sql`
+- `20261113065043_secure_invoker_own_quota_lookup.sql`
 
 The final migration ensures unpaid/past-due subscriptions revert to the free plan. Canceled subscriptions retain Plus only through their paid period end.
 
@@ -47,6 +52,7 @@ Deploy:
 - `stripe-webhook`
 - `search-deals`
 - `unlock-deal`
+- `claim-license` (legacy lifetime-key recovery only)
 
 Keep JWT verification enabled for `create-checkout-session`, `search-deals`, and `unlock-deal`. Stripe webhook signature verification is handled inside `stripe-webhook`, so its gateway JWT verification remains disabled.
 
