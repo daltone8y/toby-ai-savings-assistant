@@ -69,10 +69,28 @@ Deno.serve(async (req: Request) => {
   }
   let rawBody: string;
   try {
-    rawBody = await req.text();
-    if (rawBody.length > 8192) {
-      return jsonResponse({ error: "Request is too large." }, 413, cors);
+    const reader = req.body?.getReader();
+    if (!reader) return jsonResponse({ error: "Invalid request body." }, 400, cors);
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > 8192) {
+        await reader.cancel();
+        return jsonResponse({ error: "Request is too large." }, 413, cors);
+      }
+      chunks.push(value);
     }
+    const bytes = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    rawBody = new TextDecoder().decode(bytes);
   } catch {
     return jsonResponse({ error: "Invalid request body." }, 400, cors);
   }
