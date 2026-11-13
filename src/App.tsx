@@ -1,0 +1,332 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Settings as SettingsIcon, AlertCircle, RotateCcw, BadgeCheck } from 'lucide-react';
+import { SearchBar } from '@/components/SearchBar';
+import { ResultsDashboard } from '@/components/ResultsDashboard';
+import { SettingsPanel } from '@/components/SettingsPanel';
+import { PaywallModal } from '@/components/PaywallModal';
+import { TobyMascot } from '@/components/TobyMascot';
+import { searchDealsLive } from '@/utils/search';
+import { getSupabaseClient } from '@/utils/supabase';
+import { loadSettings } from '@/utils/storage';
+import { hasActivePass, claimLicenseForSession, redeemLicenseKey } from '@/utils/unlock';
+import type { SearchResult, PaywallTrigger, UserSettings } from '@/types';
+
+export default function App() {
+  const [settings, setSettings] = useState<UserSettings>(loadSettings());
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
+  const [result, setResult] = useState<SearchResult | null>(null);
+  const [paywallTrigger, setPaywallTrigger] = useState<PaywallTrigger | null>(null);
+  const [pendingTrigger, setPendingTrigger] = useState<PaywallTrigger | null>(null);
+  const [unlocked, setUnlocked] = useState(() => hasActivePass());
+  const [error, setError] = useState<string | null>(null);
+  const triggerNonce = useRef(0);
+  const sharedQueryRan = useRef(false);
+
+  // A shared link carries ?q= (and ?zip=) so the recipient lands on the same report.
+  const [sharedQuery] = useState(() => {
+    if (typeof window === 'undefined') return '';
+    return new URLSearchParams(window.location.search).get('q')?.trim() ?? '';
+  });
+
+  // A buyer returning from Stripe lands on ?session_id=cs_... . Swap that for
+  // the key the webhook already issued, redeem it, and show it once so it can
+  // be saved. Runs at most once per page load.
+  const [claimNotice, setClaimNotice] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const claimRan = useRef(false);
+
+  // Restore paid status from the server after sign-in and after Stripe returns.
+  useEffect(() => {
+    let alive = true;
+    const client = getSupabaseClient();
+    if (!client) return;
+    const params = new URLSearchParams(window.location.search);
+    const billingSuccess = params.get('billing') === 'success';
+    if (params.has('billing')) {
+      const cleaned = new URL(window.location.href);
+      cleaned.searchParams.delete('billing');
+      window.history.replaceState({}, '', cleaned.toString());
+    }
+
+    void (async () => {
+      const attempts = billingSuccess ? 8 : 1;
+      for (let attempt = 0; attempt < attempts && alive; attempt += 1) {
+        const { data: sessionData } = await client.auth.getSession();
+        if (sessionData.session) {
+          const { data: quota } = await client.rpc('get_my_quota');
+          if (quota?.plan === 'plus') {
+            if (alive) setUnlocked(true);
+            return;
+          }
+        }
+        if (attempt + 1 < attempts) await new Promise(resolve => setTimeout(resolve, 1500));
+      }
+    })();
+    return () => { alive = false; };
+  }, []);
+
+  useEffect(() => {
+    if (claimRan.current || typeof window === 'undefined') return;
+
+    const sessionId = new URLSearchParams(window.location.search).get('session_id')?.trim() ?? '';
+    if (!sessionId) return;
+    claimRan.current = true;
+
+    // The session id is single-use; keep it out of the address bar and history.
+    const cleaned = new URL(window.location.href);
+    cleaned.searchParams.delete('session_id');
+    window.history.replaceState({}, '', cleaned.toString());
+
+    void (async () => {
+      try {
+        const licenseKey = await claimLicenseForSession(sessionId);
+        await redeemLicenseKey(licenseKey);
+        setUnlocked(true);
+        setClaimNotice({
+          tone: 'ok',
+          text: `Payment received. Your license key is ${licenseKey} — save it somewhere safe so you can restore your Lifetime Pass on another device.`,
+        });
+      } catch (err) {
+        setClaimNotice({
+          tone: 'error',
+          text:
+            err instanceof Error
+              ? err.message
+              : 'We could not retrieve your license key yet. Please refresh in a moment.',
+        });
+      }
+    })();
+  }, []);
+
+  const handleSearch = useCallback(
+    async (query: string) => {
+      setIsLoading(true);
+      setError(null);
+      setResult(null);
+      try {
+        const data = await searchDealsLive(query, settings);
+        setResult(data);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [settings],
+  );
+
+  useEffect(() => {
+    if (sharedQueryRan.current || !sharedQuery) return;
+    sharedQueryRan.current = true;
+    void handleSearch(sharedQuery);
+  }, [sharedQuery, handleSearch]);
+
+  const handleNewSearch = () => {
+    setResult(null);
+    setError(null);
+  };
+
+  const handleSettingsSaved = (newSettings: UserSettings) => {
+    setSettings(newSettings);
+  };
+
+  const requestPaywall = (trigger: PaywallTrigger) => {
+    triggerNonce.current += 1;
+    setPaywallTrigger({ ...trigger, nonce: triggerNonce.current });
+  };
+
+  // The paywall only closes once a license key has been verified; the action the
+  // visitor was attempting then runs automatically on the originating card.
+  const handleUnlocked = (trigger: PaywallTrigger) => {
+    setUnlocked(true);
+    setPaywallTrigger(null);
+    setPendingTrigger(trigger);
+  };
+
+  const showHero = !result && !isLoading && !error;
+
+  return (
+    <div className="min-h-screen bg-slate-950 bg-grid relative">
+      {/* Header */}
+      <header className="sticky top-0 z-40 glass border-b border-slate-800/50">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <TobyMascot size={36} className="flex-shrink-0" />
+            <span className="text-lg font-bold text-white">Toby</span>
+            <span className="hidden sm:inline text-xs text-slate-400 ml-1">AI Savings Detective</span>
+            {unlocked && (
+              <span className="hidden sm:inline-flex items-center gap-1 text-[11px] font-medium text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 rounded-full px-2 py-0.5 ml-1">
+                <BadgeCheck className="w-3 h-3" />
+                Paid Access
+              </span>
+            )}
+          </div>
+          <button
+            onClick={() => setSettingsOpen(true)}
+            className="flex items-center gap-2 text-sm text-slate-400 hover:text-emerald-400 transition-colors px-3 py-2 rounded-lg hover:bg-slate-800/50"
+          >
+            <SettingsIcon className="w-4 h-4" />
+            <span className="hidden sm:inline">Settings</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Main content */}
+      <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8">
+        {/* Post-checkout result: the key the webhook issued for this session */}
+        {claimNotice && (
+          <div
+            className={`mb-6 rounded-xl border p-4 text-sm leading-relaxed ${
+              claimNotice.tone === 'ok'
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+                : 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+            }`}
+          >
+            <div className="flex items-start gap-3">
+              <div className="flex-1 break-words">{claimNotice.text}</div>
+              <button
+                onClick={() => setClaimNotice(null)}
+                className="text-xs opacity-70 hover:opacity-100 transition-opacity px-2 py-1"
+                aria-label="Dismiss"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Search bar — always visible */}
+        <div className="mb-6">
+          <SearchBar onSearch={handleSearch} isLoading={isLoading} initialValue={sharedQuery} />
+        </div>
+
+        {/* Loading state */}
+        {isLoading && (
+          <div className="flex flex-col items-center justify-center py-16 animate-fade-in">
+            <TobyMascot size={120} digging className="mb-6" />
+            <h2 className="text-xl font-bold text-white mb-2">Toby is on the case...</h2>
+            <p className="text-sm text-slate-400">Digging through coupons, local deals, rebates, and savings strategies</p>
+            <div className="flex gap-2 mt-6">
+              {['Coupons', 'Local Deals', 'Rebates', 'Strategies'].map((label, i) => (
+                <div
+                  key={label}
+                  className="text-xs bg-slate-800/60 border border-slate-700 rounded-full px-3 py-1.5 text-slate-400"
+                  style={{
+                    animation: `toby-float-in 0.4s ease-out ${i * 0.15}s both`,
+                  }}
+                >
+                  {label}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Error state */}
+        {error && !isLoading && (
+          <div className="w-full max-w-3xl mx-auto mt-8 animate-slide-up">
+            <div className="bg-slate-900/80 border border-red-500/30 rounded-2xl p-6 text-center">
+              <div className="flex justify-center mb-4">
+                <div className="w-14 h-14 rounded-2xl bg-red-500/10 border border-red-500/30 flex items-center justify-center">
+                  <AlertCircle className="w-7 h-7 text-red-400" />
+                </div>
+              </div>
+              <h2 className="text-lg font-bold text-white mb-2">Search Hit a Snag</h2>
+              <p className="text-sm text-slate-400 leading-relaxed max-w-md mx-auto mb-6">
+                {error}
+              </p>
+              <button
+                onClick={handleNewSearch}
+                className="inline-flex items-center gap-2 bg-emerald-500 hover:bg-emerald-400 text-slate-900 font-semibold text-sm px-5 py-2.5 rounded-xl transition-all active:scale-95"
+              >
+                <RotateCcw className="w-4 h-4" />
+                Try Again
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Results */}
+        {result && !isLoading && !error && (
+          <ResultsDashboard
+            result={result}
+            zipCode={settings.zipCode}
+            onPaywall={requestPaywall}
+            unlocked={unlocked}
+            pendingTrigger={pendingTrigger}
+            onActionComplete={() => setPendingTrigger(null)}
+            onNewSearch={handleNewSearch}
+          />
+        )}
+
+        {/* Hero / welcome screen */}
+        {showHero && (
+          <div className="flex flex-col items-center text-center pt-8 sm:pt-12 animate-fade-in">
+            <TobyMascot size={180} className="mb-6" />
+            <h1 className="text-3xl sm:text-4xl font-bold text-white mb-3 max-w-2xl">
+              Your AI Savings Detective
+            </h1>
+            <p className="text-slate-400 text-base sm:text-lg max-w-xl mb-8 leading-relaxed">
+              Search for anything you're shopping for. Toby digs through coupons, local deals,
+              rebates, and savings strategies to find you the best price.
+            </p>
+
+            {/* Pillar cards */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 w-full max-w-4xl mt-4">
+              {[
+                { icon: '🏷️', title: 'Coupons & Cash-Back', desc: 'Active promo codes and cash-back offers' },
+                { icon: '📍', title: 'Local Deals', desc: 'In-store specials near your ZIP code' },
+                { icon: '📈', title: 'Rebates & Rewards', desc: 'Manufacturer rebates and loyalty bonuses' },
+                { icon: '💡', title: 'Savings Strategies', desc: 'Price matching, negotiation, and timing tips' },
+              ].map((pillar, i) => (
+                <div
+                  key={pillar.title}
+                  className="bg-slate-900/60 border border-slate-800 rounded-xl p-4 text-left hover:border-emerald-500/30 transition-colors"
+                  style={{
+                    animation: `toby-float-in 0.4s ease-out ${i * 0.1}s both`,
+                  }}
+                >
+                  <div className="text-2xl mb-2">{pillar.icon}</div>
+                  <h3 className="text-white font-semibold text-sm mb-1">{pillar.title}</h3>
+                  <p className="text-xs text-slate-400 leading-relaxed">{pillar.desc}</p>
+                </div>
+              ))}
+            </div>
+
+            {/* Settings hint */}
+            {!settings.zipCode && (
+              <button
+                onClick={() => setSettingsOpen(true)}
+                className="mt-8 flex items-center gap-2 text-sm text-slate-400 hover:text-emerald-400 transition-colors"
+              >
+                <SettingsIcon className="w-4 h-4" />
+                Set your ZIP code and favorite stores for better local deals
+              </button>
+            )}
+          </div>
+        )}
+      </main>
+
+      {/* Footer */}
+      <footer className="max-w-5xl mx-auto px-4 sm:px-6 py-8 border-t border-slate-800/50 mt-8">
+        <p className="text-xs text-slate-600 text-center leading-relaxed">
+          Toby searches the web in real time and cannot guarantee that deals are still active or that savings amounts are accurate.
+          Always verify offers directly with the merchant before purchasing.
+        </p>
+      </footer>
+
+      {/* Modals */}
+      <SettingsPanel
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        onSaved={handleSettingsSaved}
+      />
+      <PaywallModal
+        trigger={paywallTrigger}
+        onClose={() => setPaywallTrigger(null)}
+        onUnlocked={handleUnlocked}
+      />
+      
+    </div>
+  );
+}

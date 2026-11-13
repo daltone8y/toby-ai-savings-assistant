@@ -1,0 +1,24 @@
+# Edge function configuration.
+#
+# verify_jwt = true means the Supabase gateway rejects requests that do not
+# carry a valid project JWT (the app sends the anon key) before they reach the
+# handler. Both functions additionally check Authorization themselves.
+
+[functions.search-deals]
+verify_jwt = true
+
+[functions.unlock-deal]
+verify_jwt = true
+
+# Called by Stripe, which cannot present a Supabase JWT. Authenticity is
+# enforced inside the handler by verifying the Stripe-Signature HMAC.
+[functions.stripe-webhook]
+verify_jwt = false
+
+# Called by the buyer's browser straight back from Stripe, before any session
+# exists. Abuse is bounded by an IP rate limit in the handler.
+[functions.claim-license]
+verify_jwt = false
+
+[functions.create-checkout-session]
+verify_jwt = true

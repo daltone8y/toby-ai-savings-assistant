@@ -1,0 +1,297 @@
+/**
+ * Local verification for the paid-unlock path.
+ *
+ * Exercises the REAL code that the deployed functions run:
+ *   - _shared/stripe.ts          signature verification + key generation
+ *   - _shared/webhook-handler.ts paid checkout -> license_keys insert
+ *
+ * No network, no database, no Stripe account: the PostgREST call is stubbed, so
+ * this proves the wiring without minting a real key or writing to the real table.
+ *
+ * Run: npx tsx scripts/check-stripe-issuer.ts
+ */
+
+import { createHmac } from 'node:crypto';
+import {
+  generateLicenseKey,
+  hmacSha256Hex,
+  isPaidSession,
+  verifyStripeSignature,
+} from '../supabase/functions/_shared/stripe.ts';
+import { handleStripeWebhook } from '../supabase/functions/_shared/webhook-handler.ts';
+
+let passed = 0;
+const failures: string[] = [];
+
+function check(name: string, condition: boolean, detail = ''): void {
+  if (condition) {
+    passed += 1;
+    return;
+  }
+  failures.push(detail ? `${name} — ${detail}` : name);
+}
+
+function section(title: string): void {
+  console.log(`\n${title}`);
+}
+
+const SECRET = 'whsec_test_0123456789abcdef';
+const KEY_PATTERN = /^TOBY-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
+
+/** Builds a header exactly the way Stripe does. */
+function sign(payload: string, timestamp: number, secret = SECRET): string {
+  const mac = createHmac('sha256', secret).update(`${timestamp}.${payload}`).digest('hex');
+  return `t=${timestamp},v1=${mac}`;
+}
+
+function sessionEvent(
+  overrides: Record<string, unknown> = {},
+  type = 'checkout.session.completed',
+): string {
+  return JSON.stringify({
+    id: 'evt_test_1',
+    type,
+    data: {
+      object: {
+        id: 'cs_test_a1B2c3D4e5F6g7H8',
+        object: 'checkout.session',
+        payment_status: 'paid',
+        amount_total: 1999,
+        customer_details: { email: 'buyer@example.com' },
+        ...overrides,
+      },
+    },
+  });
+}
+
+interface Captured {
+  url: string;
+  body: Array<Record<string, unknown>>;
+}
+
+/** Stub PostgREST: records inserts and replies with a scripted sequence. */
+function stubFetch(responses: Array<{ status: number; text?: string }>) {
+  const calls: Captured[] = [];
+  let index = 0;
+
+  const impl = (async (url: string, init: RequestInit) => {
+    calls.push({
+      url: String(url),
+      body: JSON.parse(String(init.body)) as Array<Record<string, unknown>>,
+    });
+    const scripted = responses[Math.min(index, responses.length - 1)];
+    index += 1;
+    return new Response(scripted.text ?? '', { status: scripted.status });
+  }) as unknown as typeof fetch;
+
+  return { impl, calls };
+}
+
+async function main(): Promise<void> {
+  // ---------------------------------------------------------------- key shape
+  section('License key generation');
+  const samples = Array.from({ length: 5000 }, () => generateLicenseKey());
+  check('every key matches TOBY-XXXX-XXXX-XXXX', samples.every((k) => KEY_PATTERN.test(k)), samples.find((k) => !KEY_PATTERN.test(k)) ?? '');
+  check('no ambiguous characters (I, O, 0, 1)', samples.every((k) => !/[IO01]/.test(k.slice(5))));
+  check('all 5000 keys are unique', new Set(samples).size === samples.length, `${new Set(samples).size} unique`);
+  check('key length is 19 characters', samples.every((k) => k.length === 19));
+
+  // --------------------------------------------------------------------- hmac
+  section('HMAC implementation');
+  let hmacMismatch = '';
+  for (const [secret, payload] of [
+    [SECRET, 't=1.payload'],
+    ['whsec_x', ''],
+    ['another_secret', 'unicode ✅ payload'],
+  ] as const) {
+    const ours = await hmacSha256Hex(secret, payload);
+    const reference = createHmac('sha256', secret).update(payload).digest('hex');
+    if (ours !== reference && !hmacMismatch) hmacMismatch = `${ours} != ${reference}`;
+  }
+  check('hmacSha256Hex matches node:crypto', hmacMismatch === '', hmacMismatch);
+
+  // ---------------------------------------------------------------- signatures
+  section('Signature verification');
+  const body = sessionEvent();
+  const now = 1_800_000_000_000; // fixed clock
+  const nowSec = Math.floor(now / 1000);
+
+  const good = await verifyStripeSignature(body, sign(body, nowSec), SECRET, 300, now);
+  check('valid signature is accepted', good.ok === true, good.reason);
+
+  const tampered = body.replace('1999', '1');
+  const bad = await verifyStripeSignature(tampered, sign(body, nowSec), SECRET, 300, now);
+  check('tampered body is rejected', bad.ok === false, 'accepted a modified payload');
+  check('tampered body reports no_matching_v1_signature', bad.reason === 'no_matching_v1_signature', String(bad.reason));
+
+  const wrongSecret = await verifyStripeSignature(body, sign(body, nowSec, 'whsec_other'), SECRET, 300, now);
+  check('wrong signing secret is rejected', wrongSecret.ok === false);
+
+  const stale = await verifyStripeSignature(body, sign(body, nowSec - 900), SECRET, 300, now);
+  check('stale timestamp is rejected (replay guard)', stale.reason === 'timestamp_outside_tolerance', String(stale.reason));
+
+  const future = await verifyStripeSignature(body, sign(body, nowSec + 900), SECRET, 300, now);
+  check('future timestamp is rejected', future.reason === 'timestamp_outside_tolerance', String(future.reason));
+
+  // Stripe can send several v1 entries during secret rotation; any match wins.
+  const multi = `t=${nowSec},v1=${'0'.repeat(64)},${sign(body, nowSec)}`;
+  const multiResult = await verifyStripeSignature(body, multi, SECRET, 300, now);
+  check('multiple v1 entries: any match is accepted', multiResult.ok === true, multiResult.reason);
+
+  const junk = await verifyStripeSignature(body, 'not-a-signature', SECRET, 300, now);
+  check('malformed header is rejected', junk.reason === 'malformed_signature_header', String(junk.reason));
+
+  const noSecret = await verifyStripeSignature(body, sign(body, nowSec), '', 300, now);
+  check('missing webhook secret fails closed', noSecret.reason === 'missing_webhook_secret', String(noSecret.reason));
+
+  // ------------------------------------------------------------- paid session
+  section('Payment status classification');
+  check('paid is payable', isPaidSession('paid'));
+  check('no_payment_required is payable', isPaidSession('no_payment_required'));
+  check('unpaid is not payable', isPaidSession('unpaid') === false);
+  check('undefined is not payable', isPaidSession(undefined) === false);
+
+  // -------------------------------------------------- happy path: paid -> key
+  section('Paid checkout issues a key');
+  {
+    const { impl, calls } = stubFetch([{ status: 201 }]);
+    const result = await handleStripeWebhook(sessionEvent(), sign(sessionEvent(), nowSec), {
+      supabaseUrl: 'https://stub.supabase.co',
+      serviceRoleKey: 'service-role-key',
+      webhookSecret: SECRET,
+      fetchImpl: impl,
+      nowMs: now,
+    });
+
+    check('returns 200', result.status === 200, JSON.stringify(result.body));
+    check('reports issued: true', result.body.issued === true, JSON.stringify(result.body));
+    check('exactly one insert was attempted', calls.length === 1, `attempts: ${calls.length}`);
+    check('inserts into /rest/v1/license_keys', calls[0]?.url === 'https://stub.supabase.co/rest/v1/license_keys', calls[0]?.url);
+
+    const row = calls[0]?.body[0] ?? {};
+    check('row has a well-formed license_key', KEY_PATTERN.test(String(row.license_key)), String(row.license_key));
+    check('row records the checkout session id', row.stripe_session_id === 'cs_test_a1B2c3D4e5F6g7H8', String(row.stripe_session_id));
+    check('row is active', row.active === true);
+    check('row carries the buyer email', row.email === 'buyer@example.com', String(row.email));
+    check('row label references the buyer', String(row.label).includes('buyer@example.com'), String(row.label));
+    check('row allows a few device activations', row.max_redemptions === 25, String(row.max_redemptions));
+  }
+
+  // ------------------------------------------------------ idempotency: replay
+  section('Replayed webhook does not duplicate the key');
+  {
+    const { impl, calls } = stubFetch([
+      { status: 409, text: 'duplicate key value violates unique constraint "license_keys_stripe_session_id_key"' },
+    ]);
+    const result = await handleStripeWebhook(sessionEvent(), sign(sessionEvent(), nowSec), {
+      supabaseUrl: 'https://stub.supabase.co',
+      serviceRoleKey: 'k',
+      webhookSecret: SECRET,
+      fetchImpl: impl,
+      nowMs: now,
+    });
+
+    check('replay returns 200 (Stripe stops retrying)', result.status === 200, JSON.stringify(result.body));
+    check('replay reports already_issued: true', result.body.already_issued === true, JSON.stringify(result.body));
+    check('replay reports issued: false', result.body.issued === false, JSON.stringify(result.body));
+    check('replay made one attempt only', calls.length === 1, `attempts: ${calls.length}`);
+  }
+
+  // ------------------------------------------------------- key collision retry
+  section('Key collision retries with a fresh key');
+  {
+    const { impl, calls } = stubFetch([
+      { status: 409, text: 'duplicate key value violates unique constraint "license_keys_pkey"' },
+      { status: 201 },
+    ]);
+    let n = 0;
+    const result = await handleStripeWebhook(sessionEvent(), sign(sessionEvent(), nowSec), {
+      supabaseUrl: 'https://stub.supabase.co',
+      serviceRoleKey: 'k',
+      webhookSecret: SECRET,
+      fetchImpl: impl,
+      nowMs: now,
+      generateKey: () => `TOBY-TEST-${String(++n).padStart(4, '0')}`,
+    });
+
+    check('collision then success returns 200', result.status === 200, JSON.stringify(result.body));
+    check('collision retried exactly once', calls.length === 2, `attempts: ${calls.length}`);
+    check('second attempt used a different key', calls[1]?.body[0]?.license_key !== calls[0]?.body[0]?.license_key);
+  }
+
+  // ----------------------------------------------------------- unpaid + other
+  section('Unpaid and unrelated events issue nothing');
+  {
+    const unpaidBody = sessionEvent({ payment_status: 'unpaid' });
+    const { impl, calls } = stubFetch([{ status: 201 }]);
+    const result = await handleStripeWebhook(unpaidBody, sign(unpaidBody, nowSec), {
+      supabaseUrl: 'https://stub.supabase.co',
+      serviceRoleKey: 'k',
+      webhookSecret: SECRET,
+      fetchImpl: impl,
+      nowMs: now,
+    });
+    check('unpaid session returns 200', result.status === 200, JSON.stringify(result.body));
+    check('unpaid session inserts nothing', calls.length === 0, `attempts: ${calls.length}`);
+  }
+  {
+    const otherBody = sessionEvent({}, 'payment_intent.created');
+    const { impl, calls } = stubFetch([{ status: 201 }]);
+    const result = await handleStripeWebhook(otherBody, sign(otherBody, nowSec), {
+      supabaseUrl: 'https://stub.supabase.co',
+      serviceRoleKey: 'k',
+      webhookSecret: SECRET,
+      fetchImpl: impl,
+      nowMs: now,
+    });
+    check('unrelated event returns 200', result.status === 200, JSON.stringify(result.body));
+    check('unrelated event inserts nothing', calls.length === 0, `attempts: ${calls.length}`);
+  }
+
+  // -------------------------------------------------------- forged + failures
+  section('Forged requests and infrastructure failures');
+  {
+    const { impl, calls } = stubFetch([{ status: 201 }]);
+    const result = await handleStripeWebhook(sessionEvent(), 't=1,v1=deadbeef', {
+      supabaseUrl: 'https://stub.supabase.co',
+      serviceRoleKey: 'k',
+      webhookSecret: SECRET,
+      fetchImpl: impl,
+      nowMs: now,
+    });
+    check('forged signature returns 400', result.status === 400, JSON.stringify(result.body));
+    check('forged signature inserts nothing', calls.length === 0, `attempts: ${calls.length}`);
+  }
+  {
+    const { impl } = stubFetch([{ status: 500, text: 'relation "license_keys" does not exist' }]);
+    const result = await handleStripeWebhook(sessionEvent(), sign(sessionEvent(), nowSec), {
+      supabaseUrl: 'https://stub.supabase.co',
+      serviceRoleKey: 'k',
+      webhookSecret: SECRET,
+      fetchImpl: impl,
+      nowMs: now,
+    });
+    check('database failure returns 500 so Stripe retries', result.status === 500, JSON.stringify(result.body));
+  }
+  {
+    const result = await handleStripeWebhook(sessionEvent(), sign(sessionEvent(), nowSec), {
+      supabaseUrl: '',
+      serviceRoleKey: '',
+      webhookSecret: SECRET,
+      nowMs: now,
+    });
+    check('unconfigured function fails closed', result.status === 500, JSON.stringify(result.body));
+  }
+
+  // -------------------------------------------------------------------- report
+  console.log(`\n${'='.repeat(52)}`);
+  if (failures.length === 0) {
+    console.log(`PASS — ${passed} checks, 0 failures`);
+    return;
+  }
+  console.log(`FAIL — ${passed} passed, ${failures.length} failed`);
+  for (const failure of failures) console.log(`  ✗ ${failure}`);
+  process.exitCode = 1;
+}
+
+void main();
