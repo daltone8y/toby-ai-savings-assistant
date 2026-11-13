@@ -12,7 +12,11 @@ import { hasActivePass, claimLicenseForSession, redeemLicenseKey } from '@/utils
 import type { SearchResult, PaywallTrigger, UserSettings } from '@/types';
 
 export default function App() {
-  const [settings, setSettings] = useState<UserSettings>(loadSettings());
+  const [settings, setSettings] = useState<UserSettings>(() => {
+    const saved = loadSettings();
+    const sharedZip = typeof window === 'undefined' ? '' : new URLSearchParams(window.location.search).get('zip')?.trim() ?? '';
+    return sharedZip ? { ...saved, zipCode: sharedZip } : saved;
+  });
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [result, setResult] = useState<SearchResult | null>(null);
@@ -102,7 +106,6 @@ export default function App() {
     async (query: string) => {
       setIsLoading(true);
       setError(null);
-      setResult(null);
       try {
         const data = await searchDealsLive(query, settings);
         setResult(data);
