@@ -12,7 +12,8 @@ var DEV_ORIGINS = [
 ];
 function allowedOrigins() {
   const configured = (Deno.env.get("ALLOWED_ORIGINS") || "").split(",").map((value) => value.trim().replace(/\/+$/, "")).filter(Boolean);
-  return [.../* @__PURE__ */ new Set([...configured, ...DEV_ORIGINS])];
+  const production = ["https://toby-ai-savings-assistant.pages.dev"];
+  return [.../* @__PURE__ */ new Set([...production, ...configured, ...DEV_ORIGINS])];
 }
 function resolveCors(req) {
   const origin = (req.headers.get("Origin") || "").replace(/\/+$/, "");
@@ -206,9 +207,25 @@ Deno.serve(async (req) => {
     }
     const rawToken = req.headers.get("X-Unlock-Token") || "";
     const pass = rawToken ? await openJson(secret, rawToken) : null;
-    if (!pass || pass.kind !== "pass" || typeof pass.exp !== "number" || pass.exp <= Date.now()) {
+    const legacyPassValid = Boolean(
+      pass && pass.kind === "pass" && typeof pass.exp === "number" && pass.exp > Date.now()
+    );
+    const accessToken = (req.headers.get("Authorization") || "").replace(/^Bearer\\s+/i, "").trim();
+    let subscriberValid = false;
+    if (accessToken) {
+      const anonKey = Deno.env.get("SUPABASE_ANON_KEY") || "";
+      if (anonKey) {
+        const authClient = createClient(supabaseUrl, anonKey);
+        const { data: userData, error: authError } = await authClient.auth.getUser(accessToken);
+        if (!authError && userData.user) {
+          const { data: plan, error: planError } = await supabase.rpc("effective_plan", { p_user_id: userData.user.id });
+          subscriberValid = !planError && plan === "plus";
+        }
+      }
+    }
+    if (!legacyPassValid && !subscriberValid) {
       return jsonResponse(
-        { error: "Your lifetime pass is not active. Unlock with your license key first." },
+        { error: "Toby Plus is required to reveal promo codes. Please subscribe or use an existing lifetime license." },
         401,
         cors
       );
