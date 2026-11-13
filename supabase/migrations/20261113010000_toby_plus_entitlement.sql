@@ -16,7 +16,9 @@ begin
   end if;
 
   if s.plan = 'plus' then
-    if s.status in ('active', 'trialing') then
+    if s.status in ('active', 'trialing')
+       and s.current_period_end is not null
+       and s.current_period_end > now() then
       return 'plus';
     end if;
     if s.status = 'canceled'
