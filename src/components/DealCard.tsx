@@ -179,6 +179,12 @@ export function DealCard({
   }, [unlocked, pendingTrigger, deal.id, fulfillAction, onActionComplete]);
 
   const requestOrRun = (type: PaywallTrigger['type']) => {
+    // Free search credits include revealing promo codes from those searches.
+    // The edge function validates the signed-in user's monthly quota.
+    if (type === 'promo') {
+      void fulfillAction(type);
+      return;
+    }
     if (!unlocked) {
       onPaywall({ type, dealId: deal.id });
       return;
@@ -296,6 +302,18 @@ export function DealCard({
             </div>
           )}
         </div>
+
+        {deal.mapsUrl && (
+          <a
+            href={deal.mapsUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-400 hover:text-emerald-300 mb-3"
+          >
+            <MapPin className="w-3.5 h-3.5" />
+            Open in Google Maps{deal.distance ? ` · ${deal.distance}` : ''}
+          </a>
+        )}
 
         {/* Location note */}
         <p className="text-xs text-slate-400 italic mb-2 leading-relaxed">
