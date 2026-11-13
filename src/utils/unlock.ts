@@ -9,6 +9,7 @@
 
 import { getSupabaseAnonKey, getSupabaseUrl } from '@/utils/config';
 import { getSupabaseClient } from '@/utils/supabase';
+import { UnlockApiError } from '@/utils/unlock-errors';
 
 const TOKEN_KEY = 'toby_unlock_token';
 const EXPIRES_KEY = 'toby_unlock_expires';
@@ -50,7 +51,8 @@ async function callUnlockFunction(body: unknown, extraHeaders: Record<string, st
   const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
 
   if (!response.ok) {
-    throw new Error(
+    throw new UnlockApiError(
+      response.status,
       typeof payload.error === 'string' ? payload.error : 'Could not complete the request.',
     );
   }
