@@ -151,6 +151,73 @@ async function main(): Promise<void> {
   check('unpaid is not payable', isPaidSession('unpaid') === false);
   check('undefined is not payable', isPaidSession(undefined) === false);
 
+  // ------------------------------------------- subscription lifecycle events
+  section('Subscription lifecycle updates Toby Plus entitlement');
+  {
+    const userId = '00000000-0000-4000-8000-000000000001';
+    const periodEnd = nowSec + 30 * 24 * 60 * 60;
+    const subscriptionBody = JSON.stringify({
+      id: 'evt_subscription_created',
+      type: 'customer.subscription.created',
+      data: {
+        object: {
+          id: 'sub_test_monthly_123',
+          customer: 'cus_test_123',
+          status: 'active',
+          current_period_end: periodEnd,
+          cancel_at_period_end: false,
+          metadata: { user_id: userId },
+          items: { data: [{ price: { id: 'price_test_monthly', recurring: { interval: 'month' } } }] },
+        },
+      },
+    });
+    const { impl, calls } = stubFetch([{ status: 201 }]);
+    const result = await handleStripeWebhook(subscriptionBody, sign(subscriptionBody, nowSec), {
+      supabaseUrl: 'https://stub.supabase.co',
+      serviceRoleKey: 'service-role-key',
+      webhookSecret: SECRET,
+      fetchImpl: impl,
+      nowMs: now,
+    });
+
+    check('subscription-created event returns 200', result.status === 200, JSON.stringify(result.body));
+    check('subscription-created event writes one row', calls.length === 1, `writes: ${calls.length}`);
+    check('subscription upsert conflicts on user_id', calls[0]?.url === 'https://stub.supabase.co/rest/v1/subscriptions?on_conflict=user_id', calls[0]?.url);
+
+    const row = calls[0]?.body[0] ?? {};
+    check('subscription row belongs to the signed-up user', row.user_id === userId, String(row.user_id));
+    check('subscription row activates Toby Plus', row.plan === 'plus' && row.status === 'active', `${row.plan}/${row.status}`);
+    check('subscription row stores Stripe subscription id', row.stripe_subscription_id === 'sub_test_monthly_123', String(row.stripe_subscription_id));
+    check('subscription row stores the recurring price', row.price_id === 'price_test_monthly' && row.billing_interval === 'month');
+    check('subscription row preserves the paid-through date', row.current_period_end === new Date(periodEnd * 1000).toISOString(), String(row.current_period_end));
+
+    const canceledBody = JSON.stringify({
+      id: 'evt_subscription_deleted',
+      type: 'customer.subscription.deleted',
+      data: {
+        object: {
+          id: 'sub_test_monthly_123',
+          customer: 'cus_test_123',
+          status: 'canceled',
+          current_period_end: periodEnd,
+          cancel_at_period_end: true,
+          metadata: { user_id: userId },
+          items: { data: [{ price: { id: 'price_test_monthly', recurring: { interval: 'month' } } }] },
+        },
+      },
+    });
+    const canceled = await handleStripeWebhook(canceledBody, sign(canceledBody, nowSec), {
+      supabaseUrl: 'https://stub.supabase.co',
+      serviceRoleKey: 'service-role-key',
+      webhookSecret: SECRET,
+      fetchImpl: (async () => new Response('', { status: 201 })) as typeof fetch,
+      nowMs: now,
+    });
+    check('subscription-deleted event is acknowledged', canceled.status === 200, JSON.stringify(canceled.body));
+    check('canceled subscription keeps its paid-through date', canceled.body.current_period_end === new Date(periodEnd * 1000).toISOString());
+    check('canceled subscription status is recorded', canceled.body.status === 'canceled');
+  }
+
   // -------------------------------------------------- happy path: paid -> key
   section('Paid checkout issues a key');
   {
