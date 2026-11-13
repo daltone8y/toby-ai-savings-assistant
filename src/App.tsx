@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Settings as SettingsIcon, AlertCircle, RotateCcw, BadgeCheck } from 'lucide-react';
-import { Analytics } from '@vercel/analytics/react';
 import { SearchBar } from '@/components/SearchBar';
 import { ResultsDashboard } from '@/components/ResultsDashboard';
 import { SettingsPanel } from '@/components/SettingsPanel';
@@ -328,8 +327,6 @@ export default function App() {
         onUnlocked={handleUnlocked}
       />
       
-      {/* Analytics */}
-      <Analytics />
     </div>
   );
 }
