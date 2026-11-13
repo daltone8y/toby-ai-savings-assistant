@@ -1,0 +1,176 @@
+import { FormEvent, ReactNode, useEffect, useMemo, useState } from 'react';
+import type { Session } from '@supabase/supabase-js';
+import { getSupabaseClient } from '@/utils/supabase';
+
+interface Profile {
+  first_name: string;
+  last_name: string;
+  city: string;
+  state: string;
+  street_address: string | null;
+}
+
+interface Props { children: ReactNode; }
+
+export function TobyAccessGate({ children }: Props) {
+  const client = useMemo(() => getSupabaseClient(), []);
+  const [session, setSession] = useState<Session | null>(null);
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [checking, setChecking] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [mode, setMode] = useState<'signin' | 'signup'>('signup');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
+  const [city, setCity] = useState('');
+  const [state, setState] = useState('');
+  const [streetAddress, setStreetAddress] = useState('');
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!client) { setChecking(false); return; }
+    let alive = true;
+    const loadProfile = async (userId: string) => {
+      const { data, error: profileError } = await client
+        .from('profiles')
+        .select('first_name,last_name,city,state,street_address')
+        .eq('id', userId)
+        .maybeSingle();
+      if (!alive) return;
+      if (profileError) {
+        setError('We could not load your Toby profile. Please try again.');
+        setChecking(false);
+        return;
+      }
+      const saved = data as Profile | null;
+      setProfile(saved);
+      if (saved) {
+        setFirstName(saved.first_name || '');
+        setLastName(saved.last_name || '');
+        setCity(saved.city || '');
+        setState(saved.state || '');
+        setStreetAddress(saved.street_address || '');
+      }
+      setChecking(false);
+    };
+
+    void client.auth.getSession().then(({ data, error: sessionError }) => {
+      if (!alive) return;
+      if (sessionError) setError('We could not restore your sign-in. Please sign in again.');
+      const current = data.session;
+      setSession(current);
+      if (current?.user) void loadProfile(current.user.id);
+      else setChecking(false);
+    });
+
+    const { data: listener } = client.auth.onAuthStateChange((_event, nextSession) => {
+      if (!alive) return;
+      setSession(nextSession);
+      setError('');
+      if (nextSession?.user) {
+        setChecking(true);
+        void loadProfile(nextSession.user.id);
+      } else {
+        setProfile(null);
+        setChecking(false);
+      }
+    });
+    return () => { alive = false; listener.subscription.unsubscribe(); };
+  }, [client]);
+
+  const submitAuth = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!client) return;
+    setError(''); setMessage(''); setSaving(true);
+    try {
+      if (mode === 'signup') {
+        const { data, error: authError } = await client.auth.signUp({ email: email.trim(), password });
+        if (authError) throw authError;
+        if (!data.session) setMessage('Check your email for the confirmation link, then return here to sign in.');
+        else setMessage('Account created. Finish your Toby profile below.');
+      } else {
+        const { error: authError } = await client.auth.signInWithPassword({ email: email.trim(), password });
+        if (authError) throw authError;
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Sign-in could not be completed.');
+    } finally { setSaving(false); }
+  };
+
+  const saveProfile = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!client || !session?.user) return;
+    setError(''); setMessage(''); setSaving(true);
+    try {
+      const values = {
+        id: session.user.id,
+        first_name: firstName.trim(),
+        last_name: lastName.trim(),
+        city: city.trim(),
+        state: state.trim(),
+        street_address: streetAddress.trim() || null,
+        updated_at: new Date().toISOString(),
+      };
+      const { error: saveError } = await client.from('profiles').upsert(values, { onConflict: 'id' });
+      if (saveError) throw saveError;
+      setProfile(values);
+      setMessage('Your profile is saved. Toby is ready.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Your profile could not be saved.');
+    } finally { setSaving(false); }
+  };
+
+  if (!client) return (
+    <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-6">
+      <div className="max-w-md text-center"><h1 className="text-2xl font-bold mb-3">Toby needs a connection</h1>
+        <p className="text-slate-300">Supabase URL and public anon key are not configured for this deployment.</p></div>
+    </div>
+  );
+
+  if (checking) return <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center">Loading Toby…</div>;
+
+  if (!session) return (
+    <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-5">
+      <form onSubmit={submitAuth} className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-6 space-y-4">
+        <div className="text-center"><h1 className="text-3xl font-bold">Welcome to Toby</h1>
+          <p className="text-slate-400 mt-2">Sign in or create your free account to start finding savings.</p></div>
+        <div className="grid grid-cols-2 gap-2">
+          <button type="button" onClick={() => {setMode('signup');setError('');setMessage('');}} className={mode === 'signup' ? 'rounded-lg bg-emerald-500 text-slate-950 py-2 font-semibold' : 'rounded-lg bg-slate-800 py-2 text-slate-300'}>Create account</button>
+          <button type="button" onClick={() => {setMode('signin');setError('');setMessage('');}} className={mode === 'signin' ? 'rounded-lg bg-emerald-500 text-slate-950 py-2 font-semibold' : 'rounded-lg bg-slate-800 py-2 text-slate-300'}>Sign in</button>
+        </div>
+        <label className="block text-sm text-slate-300">Email<input required type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} className="mt-1 w-full rounded-lg bg-slate-800 border border-slate-700 p-3 text-white" /></label>
+        <label className="block text-sm text-slate-300">Password<input required minLength={8} type="password" autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} value={password} onChange={e=>setPassword(e.target.value)} className="mt-1 w-full rounded-lg bg-slate-800 border border-slate-700 p-3 text-white" /><span className="text-xs text-slate-500">At least 8 characters.</span></label>
+        {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
+        {message && <p className="text-sm text-emerald-300">{message}</p>}
+        <button disabled={saving} className="w-full rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 py-3 font-bold text-slate-950">{saving ? 'Please wait…' : mode === 'signup' ? 'Create free account' : 'Sign in'}</button>
+      </form>
+    </div>
+  );
+
+  const complete = Boolean(profile?.first_name?.trim() && profile?.last_name?.trim() && profile?.city?.trim() && profile?.state?.trim());
+  if (!complete) return (
+    <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-5">
+      <form onSubmit={saveProfile} className="w-full max-w-lg rounded-2xl border border-slate-700 bg-slate-900 p-6 space-y-4">
+        <h1 className="text-2xl font-bold">Let's set up your Toby profile</h1>
+        <p className="text-slate-400 text-sm">Your name and city help Toby find relevant local savings. Street address is optional and never required.</p>
+        <div className="grid grid-cols-2 gap-3">
+          <label className="text-sm text-slate-300">First name<input required value={firstName} onChange={e=>setFirstName(e.target.value)} autoComplete="given-name" className="mt-1 w-full rounded-lg bg-slate-800 border border-slate-700 p-3 text-white" /></label>
+          <label className="text-sm text-slate-300">Last name<input required value={lastName} onChange={e=>setLastName(e.target.value)} autoComplete="family-name" className="mt-1 w-full rounded-lg bg-slate-800 border border-slate-700 p-3 text-white" /></label>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <label className="text-sm text-slate-300">City<input required value={city} onChange={e=>setCity(e.target.value)} autoComplete="address-level2" className="mt-1 w-full rounded-lg bg-slate-800 border border-slate-700 p-3 text-white" /></label>
+          <label className="text-sm text-slate-300">State<input required value={state} onChange={e=>setState(e.target.value)} autoComplete="address-level1" placeholder="e.g. FL" className="mt-1 w-full rounded-lg bg-slate-800 border border-slate-700 p-3 text-white" /></label>
+        </div>
+        <label className="block text-sm text-slate-300">Street address <span className="text-slate-500">(optional)</span><input value={streetAddress} onChange={e=>setStreetAddress(e.target.value)} autoComplete="street-address" className="mt-1 w-full rounded-lg bg-slate-800 border border-slate-700 p-3 text-white" /></label>
+        {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
+        {message && <p className="text-sm text-emerald-300">{message}</p>}
+        <button disabled={saving} className="w-full rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 py-3 font-bold text-slate-950">{saving ? 'Saving…' : 'Save profile and continue'}</button>
+        <button type="button" onClick={() => void client.auth.signOut()} className="w-full text-sm text-slate-400 py-2">Sign out</button>
+      </form>
+    </div>
+  );
+
+  return <>{children}</>;
+}
