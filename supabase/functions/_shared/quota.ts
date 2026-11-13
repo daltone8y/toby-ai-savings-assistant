@@ -46,8 +46,8 @@ export function normalizeQuota(raw: unknown): QuotaSnapshot | null {
     limit,
     used,
     remaining,
-    periodStart: asDate(record.period_start),
-    periodEnd: asDate(record.period_end),
+    periodStart: asDate(record.period_start ?? record.periodStart),
+    periodEnd: asDate(record.period_end ?? record.periodEnd),
   };
 }
 
