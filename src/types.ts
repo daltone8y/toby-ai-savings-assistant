@@ -33,6 +33,8 @@ export interface Deal {
   steps: string[];
   isLocal: boolean;
   distance?: string;
+  /** Google Maps search/directions link for this local listing. */
+  mapsUrl?: string;
   locationLabel: LocationLabel;
   locationNote: string;
   verificationLabel: VerificationLabel;
