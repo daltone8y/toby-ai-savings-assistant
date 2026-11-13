@@ -234,6 +234,13 @@ function detectOfferType(content: string): string | undefined {
 // ---------------------------------------------------------------------------
 
 function extractPromoCode(content: string): string | undefined {
+  // Search snippets often contain navigation labels such as "Promo code: VIEW"
+  // rather than an actual merchant-issued code. Never expose these as coupons.
+  const nonCodes = new Set([
+    "VIEW", "CLICK", "SHOP", "APPLY", "CLAIM", "COPY", "CODE", "HERE",
+    "MORE", "DETAILS", "OFFER", "DEAL", "NOW", "LINK", "VISIT", "READ",
+    "SEE", "BUY", "GET", "SAVE", "COUPON", "PROMO", "REDEEM", "UNLOCK",
+  ]);
   const patterns = [
     /(?:promo|coupon|code)\s*[:#]\s*([A-Z0-9]{3,20})\b/i,
     /use\s+code\s+([A-Z0-9]{3,20})\b/i,
@@ -243,7 +250,9 @@ function extractPromoCode(content: string): string | undefined {
   ];
   for (const pattern of patterns) {
     const match = content.match(pattern);
-    if (match) return match[1].toUpperCase();
+    if (!match) continue;
+    const candidate = match[1].toUpperCase();
+    if (!nonCodes.has(candidate)) return candidate;
   }
   return undefined;
 }
