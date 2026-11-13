@@ -61,9 +61,25 @@ Deno.serve(async (req: Request) => {
 
   const supabase = createClient(supabaseUrl, serviceRoleKey);
 
+  // Bound the request before parsing so oversized public requests cannot
+  // consume unbounded memory in this endpoint.
+  const contentLength = Number(req.headers.get("content-length") || "0");
+  if (contentLength > 8192) {
+    return jsonResponse({ error: "Request is too large." }, 413, cors);
+  }
+  let rawBody: string;
+  try {
+    rawBody = await req.text();
+    if (rawBody.length > 8192) {
+      return jsonResponse({ error: "Request is too large." }, 413, cors);
+    }
+  } catch {
+    return jsonResponse({ error: "Invalid request body." }, 400, cors);
+  }
+
   let body: UnlockRequest;
   try {
-    body = (await req.json()) as UnlockRequest;
+    body = JSON.parse(rawBody) as UnlockRequest;
   } catch {
     return jsonResponse({ error: "Invalid request body." }, 400, cors);
   }
@@ -129,19 +145,22 @@ Deno.serve(async (req: Request) => {
     if (!promoRef) {
       return jsonResponse({ error: "No deal was specified." }, 400, cors);
     }
+    // A genuine sealed reference is short. Reject oversized attacker input
+    // before any cryptographic work.
+    if (promoRef.length > 2048) {
+      return jsonResponse({ error: "That deal reference is invalid." }, 400, cors);
+    }
 
     const rawToken = req.headers.get("X-Unlock-Token") || "";
-    const pass = rawToken ? await openJson<PassToken>(secret, rawToken) : null;
-    let legacyPassValid = Boolean(
-      pass && pass.kind === "pass" && typeof pass.exp === "number" && pass.exp > Date.now()
-    );
+    if (rawToken.length > 2048) {
+      return jsonResponse({ error: "That unlock token is invalid." }, 400, cors);
+    }
 
-    // Toby Plus subscribers may reveal promo codes using their signed-in account.
-    // Legacy lifetime keys remain supported for existing purchasers.
-    const accessToken = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
-    let subscriberValid = false;
-    let freeSearchValid = false;
+    // Validate the caller's identity before attempting to decrypt a promo
+    // reference. The browser's public anon key is not a signed-in user.
+    const accessToken = (req.headers.get("Authorization") || "").replace(/^Bearer\\s+/i, "").trim();
     let authenticatedUserId: string | null = null;
+    let subscriberValid = false;
     if (accessToken) {
       const anonKey = Deno.env.get("SUPABASE_ANON_KEY") || "";
       if (anonKey) {
@@ -154,21 +173,11 @@ Deno.serve(async (req: Request) => {
         }
       }
     }
-    // Eligibility is stamped into the signed promo reference when the search
-    // is made. Later searches must not revoke a coupon earned in the first five.
-    const promo = await openJson<PromoPayload>(secret, promoRef);
-    freeSearchValid = Boolean(
-      authenticatedUserId && promo?.f === true && promo?.u === authenticatedUserId
-    );
-    if (!legacyPassValid && !subscriberValid && !freeSearchValid) {
-      return jsonResponse(
-        { error: "Toby Plus is required to reveal promo codes. Please subscribe or use an existing lifetime license." },
-        401,
-        cors,
-      );
-    }
 
-    const bucket = `unlock:promo:${await fingerprint(`${ip}:${authenticatedUserId || rawToken.slice(-24)}`)}`;
+    // Apply a per-user (or per-IP for lifetime-pass-only users) limit before
+    // decrypting either attacker-supplied token.
+    const bucketIdentity = authenticatedUserId || rawToken.slice(-24) || "anonymous";
+    const bucket = `unlock:promo:${await fingerprint(`${ip}:${bucketIdentity}`)}`;
     const allowed = await consumeRateLimit(supabase, bucket, 120, 60 * 60);
     if (!allowed) {
       return jsonResponse(
@@ -178,16 +187,50 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    const promoCode = typeof promo?.c === "string" ? promo.c : "";
-    if (!promoCode) {
-      return jsonResponse({ error: "No promo code is available for this deal." }, 404, cors);
-    }
-    if (typeof promo?.exp === "number" && promo.exp <= Date.now()) {
+    const pass = rawToken ? await openJson<PassToken>(secret, rawToken) : null;
+    const legacyPassValid = Boolean(
+      pass && pass.kind === "pass" && typeof pass.exp === "number" && pass.exp > Date.now()
+    );
+
+    // A caller without a valid account session or a lifetime pass must never
+    // reach promo-reference decryption.
+    if (!authenticatedUserId && !legacyPassValid) {
       return jsonResponse(
-        { error: "This promo code reference has expired. Run the search again." },
+        { error: "Sign in to reveal a coupon from your Toby search." },
+        401,
+        cors,
+      );
+    }
+
+    const promo = await openJson<PromoPayload>(secret, promoRef);
+    if (!promo || (typeof promo.exp === "number" && promo.exp <= Date.now())) {
+      return jsonResponse(
+        { error: "This promo code reference is invalid or has expired. Run the search again." },
         410,
         cors,
       );
+    }
+
+    // New references carry an explicit first-five-search flag. Older signed
+    // references already contain the owner ID; keep those valid for that same
+    // account during their short expiry window rather than stranding coupons
+    // created immediately before this deployment.
+    const freeSearchValid = Boolean(
+      authenticatedUserId &&
+      promo.u === authenticatedUserId &&
+      (promo.f === true || promo.f === undefined)
+    );
+    if (!legacyPassValid && !subscriberValid && !freeSearchValid) {
+      return jsonResponse(
+        { error: "Toby Plus is required to reveal promo codes. Please subscribe or use an existing lifetime license." },
+        401,
+        cors,
+      );
+    }
+
+    const promoCode = typeof promo.c === "string" ? promo.c : "";
+    if (!promoCode) {
+      return jsonResponse({ error: "No promo code is available for this deal." }, 404, cors);
     }
 
     return jsonResponse({ promoCode }, 200, cors);
