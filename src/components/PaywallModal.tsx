@@ -8,6 +8,7 @@ interface PaywallModalProps {
   trigger: PaywallTrigger | null;
   onClose: () => void;
   onUnlocked: (trigger: PaywallTrigger) => void;
+  onCheckoutStart: (trigger: PaywallTrigger, userId: string) => void;
 }
 
 const TRIGGER_LABELS: Record<PaywallTrigger['type'], string> = {
@@ -16,7 +17,7 @@ const TRIGGER_LABELS: Record<PaywallTrigger['type'], string> = {
   email: 'Email This Deal',
 };
 
-export function PaywallModal({ trigger, onClose, onUnlocked }: PaywallModalProps) {
+export function PaywallModal({ trigger, onClose, onUnlocked, onCheckoutStart }: PaywallModalProps) {
   const [licenseKey, setLicenseKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -48,6 +49,7 @@ export function PaywallModal({ trigger, onClose, onUnlocked }: PaywallModalProps
       if (!url || !url.startsWith('https://checkout.stripe.com/')) {
         throw new Error('Stripe did not return a valid checkout page. Please try again later.');
       }
+      onCheckoutStart(trigger, sessionData.session.user.id);
       window.location.assign(url);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Checkout could not be started.');
