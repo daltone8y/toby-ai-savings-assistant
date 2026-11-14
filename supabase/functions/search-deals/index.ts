@@ -748,7 +748,10 @@ async function extractDealFromResult(
     : userLocation?.city && userLocation.state
       ? `${cleanTitle(result.title)}, ${userLocation.city}, ${userLocation.state}`
       : '';
-  const mapsUrl = area.isLocal && mapsQuery
+  // Local-deal searches should always offer a Maps lookup when the user's
+  // saved city/state is known. A verified address is preferred; otherwise
+  // search the result title in the user's city without inventing a distance.
+  const mapsUrl = pillar === "B" && mapsQuery
     ? `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(mapsQuery)}`
     : undefined;
 
