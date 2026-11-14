@@ -1172,13 +1172,11 @@ Deno.serve(async (req: Request) => {
     const quota = quotaSnapshot ? toQuotaView(quotaSnapshot) : null;
     const limitNotice = quota
       ? quota.remaining === 0
-        ? quota.periodType === "lifetime"
+        ? quota.plan === "free"
           ? `That was your last free search this month. Your allowance resets on ${quota.periodEnd}.`
-          : `That was your last search this month. Your allowance resets on ${quota.periodEnd}.`
+          : `That was your last Toby Plus search this month. Your allowance resets on ${quota.periodEnd}.`
         : isApproachingLimit(quota.plan, quota.remaining)
-          ? quota.periodType === "lifetime"
-            ? `You have ${quota.remaining} of your 5 free searches left this month.`
-            : `You have ${quota.remaining} of ${quota.limit} searches left this month.`
+          ? `You have ${quota.remaining} of ${quota.limit} searches left this month.`
           : null
       : null;
 
