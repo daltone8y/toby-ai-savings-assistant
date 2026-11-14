@@ -41,6 +41,15 @@ export default function App() {
   const [pendingTrigger, setPendingTrigger] = useState<PaywallTrigger | null>(null);
   const [unlocked, setUnlocked] = useState(() => hasActivePass());
   const [error, setError] = useState<string | null>(null);
+  const [quota, setQuota] = useState<{ plan: 'free' | 'plus'; limit: number; used: number; remaining: number; periodType?: string } | null>(null);
+  const refreshQuota = useCallback(async () => {
+    const client = getSupabaseClient();
+    if (!client) { setQuota(null); return; }
+    const { data: sessionData } = await client.auth.getSession();
+    if (!sessionData.session) { setQuota(null); return; }
+    const { data, error: quotaError } = await client.rpc('get_my_quota');
+    if (!quotaError && data && typeof data.remaining === 'number') setQuota(data);
+  }, []);
   useEffect(() => {
     try {
       if (result) window.localStorage.setItem(SAVED_RESULT_KEY, JSON.stringify(result));
@@ -49,6 +58,14 @@ export default function App() {
       // Search results remain available in the current session if storage is unavailable.
     }
   }, [result]);
+
+  useEffect(() => {
+    void refreshQuota();
+    const client = getSupabaseClient();
+    if (!client) return;
+    const { data } = client.auth.onAuthStateChange(() => { void refreshQuota(); });
+    return () => data.subscription.unsubscribe();
+  }, [refreshQuota]);
 
   const triggerNonce = useRef(0);
   const sharedQueryRan = useRef(false);
@@ -189,13 +206,14 @@ export default function App() {
       try {
         const data = await searchDealsLive(query, settings);
         setResult(data);
+        await refreshQuota();
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
       } finally {
         setIsLoading(false);
       }
     },
-    [settings],
+    [settings, refreshQuota],
   );
 
   useEffect(() => {
@@ -278,6 +296,10 @@ export default function App() {
 
         {/* Search bar — always visible */}
         <div className="mb-6">
+          <div className="max-w-3xl mx-auto mb-3 flex items-center justify-between gap-3 rounded-xl border border-slate-700/70 bg-slate-900/70 px-4 py-2.5 text-sm" aria-live="polite">
+            <span className="text-slate-300 font-medium">Searches remaining</span>
+            {quota ? <span className={quota.remaining === 0 ? 'font-semibold text-amber-300' : 'font-semibold text-emerald-300'}>{quota.remaining} of {quota.limit} {quota.plan === 'plus' ? 'monthly' : 'free'} searches remaining</span> : <span className="text-slate-500">Checking…</span>}
+          </div>
           <SearchBar onSearch={handleSearch} isLoading={isLoading} initialValue={result?.query ?? sharedQuery} />
         </div>
 
