@@ -49,6 +49,9 @@ assert.match(paywall, /5 successful searches each month/i);
 assert.match(paywall, /Subscribe — \$4\.99\/month/);
 
 assert.match(checkout, /form\.set\("mode", "subscription"\)/);
+assert.match(checkout, /from\("subscriptions"\)/);
+assert.match(checkout, /alreadyHasPaidAccess/);
+assert.match(checkout, /already active/);
 assert.match(checkout, /form\.set\("line_items\[0\]\[price\]", priceId\)/);
 assert.match(checkout, /form\.set\("client_reference_id", data\.user\.id\)/);
 assert.match(checkout, /subscription_data\[metadata\]\[user_id\]/);
