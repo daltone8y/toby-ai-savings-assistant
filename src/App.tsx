@@ -22,10 +22,75 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [result, setResult] = useState<SearchResult | null>(null);
+  const [resultOwnerId, setResultOwnerId] = useState<string | null>(null);
+  const [resultRestored, setResultRestored] = useState(false);
   const [paywallTrigger, setPaywallTrigger] = useState<PaywallTrigger | null>(null);
   const [pendingTrigger, setPendingTrigger] = useState<PaywallTrigger | null>(null);
   const [unlocked, setUnlocked] = useState(() => hasActivePass());
   const [error, setError] = useState<string | null>(null);
+  const [quota, setQuota] = useState<{ plan: 'free' | 'plus'; limit: number; used: number; remaining: number; periodType?: string } | null>(null);
+  const refreshQuota = useCallback(async () => {
+    const client = getSupabaseClient();
+    if (!client) { setQuota(null); return; }
+    const { data: sessionData } = await client.auth.getSession();
+    if (!sessionData.session) { setQuota(null); return; }
+    const { data, error: quotaError } = await client.rpc('get_my_quota');
+    if (!quotaError && data && typeof data.remaining === 'number') setQuota(data);
+  }, []);
+  useEffect(() => {
+    const client = getSupabaseClient();
+    if (!client) { setResultOwnerId(null); setResult(null); setResultRestored(true); return; }
+    let alive = true;
+    void client.auth.getSession().then(({ data }) => {
+      if (alive) setResultOwnerId(data.session?.user.id ?? null);
+    });
+    const { data } = client.auth.onAuthStateChange((_event, session) => {
+      if (!alive) return;
+      const nextId = session?.user.id ?? null;
+      setResultOwnerId(current => {
+        if (current !== nextId) {
+          setResult(null);
+          setResultRestored(false);
+        }
+        return nextId;
+      });
+    });
+    return () => { alive = false; data.subscription.unsubscribe(); };
+  }, []);
+
+  useEffect(() => {
+    if (!resultOwnerId) { setResult(null); setResultRestored(true); return; }
+    try {
+      const raw = window.localStorage.getItem(`toby_last_search_result_v1:${resultOwnerId}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as SearchResult;
+        setResult(parsed && typeof parsed.query === 'string' && Array.isArray(parsed.deals) ? parsed : null);
+      } else {
+        setResult(null);
+      }
+    } catch { setResult(null); }
+    setResultRestored(true);
+  }, [resultOwnerId]);
+
+  useEffect(() => {
+    if (!resultRestored || !resultOwnerId) return;
+    try {
+      const key = `toby_last_search_result_v1:${resultOwnerId}`;
+      if (result) window.localStorage.setItem(key, JSON.stringify(result));
+      else window.localStorage.removeItem(key);
+    } catch {
+      // Keep the current screen usable if browser storage is unavailable.
+    }
+  }, [result, resultOwnerId, resultRestored]);
+
+  useEffect(() => {
+    void refreshQuota();
+    const client = getSupabaseClient();
+    if (!client) return;
+    const { data } = client.auth.onAuthStateChange(() => { void refreshQuota(); });
+    return () => data.subscription.unsubscribe();
+  }, [refreshQuota]);
+
   const triggerNonce = useRef(0);
   const sharedQueryRan = useRef(false);
 
@@ -165,20 +230,21 @@ export default function App() {
       try {
         const data = await searchDealsLive(query, settings);
         setResult(data);
+        await refreshQuota();
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
       } finally {
         setIsLoading(false);
       }
     },
-    [settings],
+    [settings, refreshQuota],
   );
 
   useEffect(() => {
-    if (sharedQueryRan.current || !sharedQuery) return;
+    if (sharedQueryRan.current || !sharedQuery || result) return;
     sharedQueryRan.current = true;
     void handleSearch(sharedQuery);
-  }, [sharedQuery, handleSearch]);
+  }, [sharedQuery, handleSearch, result]);
 
   const handleNewSearch = () => {
     setResult(null);
@@ -254,7 +320,11 @@ export default function App() {
 
         {/* Search bar — always visible */}
         <div className="mb-6">
-          <SearchBar onSearch={handleSearch} isLoading={isLoading} initialValue={sharedQuery} />
+          <div className="max-w-3xl mx-auto mb-3 flex items-center justify-between gap-3 rounded-xl border border-slate-700/70 bg-slate-900/70 px-4 py-2.5 text-sm" aria-live="polite">
+            <span className="text-slate-300 font-medium">Searches remaining</span>
+            {quota ? <span className={quota.remaining === 0 ? 'font-semibold text-amber-300' : 'font-semibold text-emerald-300'}>{quota.remaining} of {quota.limit} {quota.plan === 'plus' ? 'monthly' : 'free'} searches remaining</span> : <span className="text-slate-500">Checking…</span>}
+          </div>
+          <SearchBar onSearch={handleSearch} isLoading={isLoading} initialValue={result?.query ?? sharedQuery} />
         </div>
 
         {/* Loading state */}
