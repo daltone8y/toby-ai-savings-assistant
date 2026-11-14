@@ -10,6 +10,10 @@ const search = read('../supabase/functions/search-deals/index.ts');
 const paywall = read('../src/components/PaywallModal.tsx');
 const checkout = read('../supabase/functions/create-checkout-session/index.ts');
 const webhook = read('../supabase/functions/_shared/webhook-handler.ts');
+const searchClient = read('../src/utils/search.ts');
+const unlockClient = read('../src/utils/unlock.ts');
+const accountMenu = read('../src/components/AccountMenu.tsx');
+const accessGate = read('../src/components/TobyAccessGate.tsx');
 
 function functionBody(name) {
   const start = migration.indexOf(`create or replace function public.${name}`);
@@ -52,5 +56,13 @@ assert.match(webhook, /customer\.subscription\.created/);
 assert.match(webhook, /customer\.subscription\.updated/);
 assert.match(webhook, /customer\.subscription\.deleted/);
 assert.match(webhook, /on_conflict=user_id/);
+assert.match(searchClient, /Authorization: `Bearer ${accessToken}`/);
+assert.match(searchClient, /apikey: anonKey/);
+assert.match(searchClient, /Your Toby session expired/);
+assert.match(unlockClient, /apikey: key/);
+assert.match(unlockClient, /Authorization: `Bearer ${key}`/);
+assert.match(accountMenu, /profileLoadFailed/);
+assert.match(accountMenu, /disabled=\{saving \|\| profileLoadFailed \|\| loading\}/);
+assert.match(accessGate, /profileLoadFailed/);
 
 console.log('monthly quota and subscription configuration regression checks passed');
