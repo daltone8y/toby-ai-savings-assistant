@@ -51,8 +51,12 @@ export async function searchDealsLive(
 
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    if (response.status === 402 && body.code === 'search_limit_reached') {
-      throw new SearchLimitError(body.error || 'Your search allowance is used up.');
+    const limitMessage = typeof body.error === 'string' ? body.error : '';
+    const isSearchLimit =
+      body.code === 'search_limit_reached' ||
+      (response.status === 402 && /used (your )?(five|all).*search|search allowance.*used/i.test(limitMessage));
+    if (isSearchLimit) {
+      throw new SearchLimitError(limitMessage || 'Your search allowance is used up.');
     }
     if (response.status === 429) {
       throw new Error('Too many searches in a row. Please wait a moment and try again.');
