@@ -15,6 +15,7 @@ const TRIGGER_LABELS: Record<PaywallTrigger['type'], string> = {
   qr: 'Generate QR Code',
   promo: 'Reveal Full Promo Code',
   email: 'Email This Deal',
+  search: 'Continue Searching',
 };
 
 export function PaywallModal({ trigger, onClose, onUnlocked, onCheckoutStart }: PaywallModalProps) {
@@ -80,7 +81,7 @@ export function PaywallModal({ trigger, onClose, onUnlocked, onCheckoutStart }: 
             <Sparkles className="w-7 h-7 text-emerald-400" />
           </div>
           <h2 className="text-2xl font-bold text-white mb-1">Toby Plus</h2>
-          <p className="text-sm text-slate-400">You're trying to <span className="text-emerald-400 font-medium">{TRIGGER_LABELS[trigger.type]}</span></p>
+          <p className="text-sm text-slate-400">{trigger.type === 'search' ? 'Your current search allowance is used up.' : <>You're trying to <span className="text-emerald-400 font-medium">{TRIGGER_LABELS[trigger.type]}</span></>}</p>
         </div>
         <div className="p-6">
           <div className="text-center mb-5">
