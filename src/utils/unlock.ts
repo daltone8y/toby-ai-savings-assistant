@@ -30,13 +30,21 @@ function supabaseUrl(): string {
 }
 
 function anonKey(): string {
-  return getSupabaseAnonKey();
+  const key = getSupabaseAnonKey();
+  if (!key) {
+    throw new Error(
+      'The unlock service is not configured on this deployment. The Supabase public anon key is missing from the runtime configuration.',
+    );
+  }
+  return key;
 }
 
 function requestHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  const key = anonKey();
   return {
     'Content-Type': 'application/json',
-    Authorization: `Bearer ${anonKey()}`,
+    apikey: key,
+    Authorization: `Bearer ${key}`,
     ...extra,
   };
 }
@@ -121,8 +129,12 @@ export async function redeemLicenseKey(licenseKey: string): Promise<UnlockToken>
  * capped at a small number of redemptions.
  */
 export async function claimLicenseForSession(sessionId: string): Promise<string> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (anonKey()) headers.Authorization = `Bearer ${anonKey()}`;
+  const key = anonKey();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    apikey: key,
+    Authorization: `Bearer ${key}`,
+  };
 
   const response = await fetch(`${supabaseUrl()}/functions/v1/claim-license`, {
     method: 'POST',
