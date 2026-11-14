@@ -11,7 +11,7 @@ export type PlanId = "free" | "plus";
 export interface PlanDefinition {
   id: PlanId;
   label: string;
-  /** Successful searches included (free is lifetime; Plus is monthly). */
+  /** Successful searches included per UTC calendar month. */
   monthlySearches: number;
   /** Price in US cents per month (null for the free plan). */
   monthlyPriceCents: number | null;
@@ -32,7 +32,7 @@ export const PLUS_PLAN: PlanDefinition = {
   label: "Toby Plus",
   monthlySearches: 50,
   monthlyPriceCents: 499,
-  annualPriceCents: 3999,
+  annualPriceCents: null,
 };
 
 export const PLANS: Record<PlanId, PlanDefinition> = {
