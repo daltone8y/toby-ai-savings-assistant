@@ -32,6 +32,36 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ error: "Complete your Toby profile before subscribing." }, 409, cors);
   }
 
+  // Never create a second recurring subscription for an account that already
+  // has paid access. The browser's paywall state is not an authorization check.
+  const { data: existingSubscription, error: subscriptionError } = await admin
+    .from("subscriptions")
+    .select("plan,status,current_period_end")
+    .eq("user_id", data.user.id)
+    .maybeSingle();
+  if (subscriptionError) {
+    console.error("Toby subscription lookup failed", subscriptionError.message);
+    return jsonResponse({ error: "Subscription status is temporarily unavailable. Please try again." }, 503, cors);
+  }
+
+  const currentPeriodEnd = existingSubscription?.current_period_end
+    ? Date.parse(existingSubscription.current_period_end)
+    : Number.NaN;
+  const status = (existingSubscription?.status || "").toLowerCase();
+  const alreadyHasPaidAccess =
+    existingSubscription?.plan === "plus" &&
+    ["active", "trialing", "canceled"].includes(status) &&
+    Number.isFinite(currentPeriodEnd) &&
+    currentPeriodEnd > Date.now();
+
+  if (alreadyHasPaidAccess) {
+    return jsonResponse(
+      { error: "Your Toby Plus subscription is already active. Refresh Toby to see your 50 monthly searches." },
+      409,
+      cors,
+    );
+  }
+
   const form = new URLSearchParams();
   form.set("mode", "subscription");
   form.set("success_url", `${appUrl}/?billing=success`);
