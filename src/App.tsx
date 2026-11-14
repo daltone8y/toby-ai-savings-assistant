@@ -13,21 +13,6 @@ import { hasActivePass, claimLicenseForSession, redeemLicenseKey } from '@/utils
 import { clearPendingBillingAction, consumePendingBillingAction, getPendingBillingStorage, savePendingBillingAction } from '@/utils/pending-billing';
 import type { SearchResult, PaywallTrigger, UserSettings } from '@/types';
 
-const SAVED_RESULT_KEY = 'toby_last_search_result_v1';
-
-function loadSavedResult(): SearchResult | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const raw = window.localStorage.getItem(SAVED_RESULT_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as SearchResult;
-    if (!parsed || typeof parsed.query !== 'string' || !Array.isArray(parsed.deals)) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
 export default function App() {
   const [settings, setSettings] = useState<UserSettings>(() => {
     const saved = loadSettings();
@@ -36,7 +21,9 @@ export default function App() {
   });
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
-  const [result, setResult] = useState<SearchResult | null>(() => loadSavedResult());
+  const [result, setResult] = useState<SearchResult | null>(null);
+  const [resultOwnerId, setResultOwnerId] = useState<string | null>(null);
+  const [resultRestored, setResultRestored] = useState(false);
   const [paywallTrigger, setPaywallTrigger] = useState<PaywallTrigger | null>(null);
   const [pendingTrigger, setPendingTrigger] = useState<PaywallTrigger | null>(null);
   const [unlocked, setUnlocked] = useState(() => hasActivePass());
@@ -51,13 +38,50 @@ export default function App() {
     if (!quotaError && data && typeof data.remaining === 'number') setQuota(data);
   }, []);
   useEffect(() => {
+    const client = getSupabaseClient();
+    if (!client) { setResultOwnerId(null); setResult(null); setResultRestored(true); return; }
+    let alive = true;
+    void client.auth.getSession().then(({ data }) => {
+      if (alive) setResultOwnerId(data.session?.user.id ?? null);
+    });
+    const { data } = client.auth.onAuthStateChange((_event, session) => {
+      if (!alive) return;
+      const nextId = session?.user.id ?? null;
+      setResultOwnerId(current => {
+        if (current !== nextId) {
+          setResult(null);
+          setResultRestored(false);
+        }
+        return nextId;
+      });
+    });
+    return () => { alive = false; data.subscription.unsubscribe(); };
+  }, []);
+
+  useEffect(() => {
+    if (!resultOwnerId) { setResult(null); setResultRestored(true); return; }
     try {
-      if (result) window.localStorage.setItem(SAVED_RESULT_KEY, JSON.stringify(result));
-      else window.localStorage.removeItem(SAVED_RESULT_KEY);
+      const raw = window.localStorage.getItem(`toby_last_search_result_v1:${resultOwnerId}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as SearchResult;
+        setResult(parsed && typeof parsed.query === 'string' && Array.isArray(parsed.deals) ? parsed : null);
+      } else {
+        setResult(null);
+      }
+    } catch { setResult(null); }
+    setResultRestored(true);
+  }, [resultOwnerId]);
+
+  useEffect(() => {
+    if (!resultRestored || !resultOwnerId) return;
+    try {
+      const key = `toby_last_search_result_v1:${resultOwnerId}`;
+      if (result) window.localStorage.setItem(key, JSON.stringify(result));
+      else window.localStorage.removeItem(key);
     } catch {
-      // Search results remain available in the current session if storage is unavailable.
+      // Keep the current screen usable if browser storage is unavailable.
     }
-  }, [result]);
+  }, [result, resultOwnerId, resultRestored]);
 
   useEffect(() => {
     void refreshQuota();
