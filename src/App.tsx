@@ -13,6 +13,21 @@ import { hasActivePass, claimLicenseForSession, redeemLicenseKey } from '@/utils
 import { clearPendingBillingAction, consumePendingBillingAction, getPendingBillingStorage, savePendingBillingAction } from '@/utils/pending-billing';
 import type { SearchResult, PaywallTrigger, UserSettings } from '@/types';
 
+const SAVED_RESULT_KEY = 'toby_last_search_result_v1';
+
+function loadSavedResult(): SearchResult | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(SAVED_RESULT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SearchResult;
+    if (!parsed || typeof parsed.query !== 'string' || !Array.isArray(parsed.deals)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 export default function App() {
   const [settings, setSettings] = useState<UserSettings>(() => {
     const saved = loadSettings();
@@ -21,11 +36,20 @@ export default function App() {
   });
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
-  const [result, setResult] = useState<SearchResult | null>(null);
+  const [result, setResult] = useState<SearchResult | null>(() => loadSavedResult());
   const [paywallTrigger, setPaywallTrigger] = useState<PaywallTrigger | null>(null);
   const [pendingTrigger, setPendingTrigger] = useState<PaywallTrigger | null>(null);
   const [unlocked, setUnlocked] = useState(() => hasActivePass());
   const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    try {
+      if (result) window.localStorage.setItem(SAVED_RESULT_KEY, JSON.stringify(result));
+      else window.localStorage.removeItem(SAVED_RESULT_KEY);
+    } catch {
+      // Search results remain available in the current session if storage is unavailable.
+    }
+  }, [result]);
+
   const triggerNonce = useRef(0);
   const sharedQueryRan = useRef(false);
 
@@ -175,10 +199,10 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (sharedQueryRan.current || !sharedQuery) return;
+    if (sharedQueryRan.current || !sharedQuery || result) return;
     sharedQueryRan.current = true;
     void handleSearch(sharedQuery);
-  }, [sharedQuery, handleSearch]);
+  }, [sharedQuery, handleSearch, result]);
 
   const handleNewSearch = () => {
     setResult(null);
@@ -254,7 +278,7 @@ export default function App() {
 
         {/* Search bar — always visible */}
         <div className="mb-6">
-          <SearchBar onSearch={handleSearch} isLoading={isLoading} initialValue={sharedQuery} />
+          <SearchBar onSearch={handleSearch} isLoading={isLoading} initialValue={result?.query ?? sharedQuery} />
         </div>
 
         {/* Loading state */}
