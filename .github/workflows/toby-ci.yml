@@ -36,5 +36,7 @@ jobs:
         run: npm run check:extraction
       - name: Stripe webhook and license regression checks
         run: npm run check:stripe
+      - name: Monthly quota and subscription configuration regression check
+        run: npm run check:quota
       - name: Promo entitlement/paywall regression check
         run: npm run check:promo-paywall
