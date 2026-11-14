@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { UnlockApiError, isTobyPlusRequiredError } from '../src/utils/unlock-errors.ts';
+import { consumePendingBillingAction, savePendingBillingAction, type PendingBillingStorage } from '../src/utils/pending-billing.ts';
+import type { SearchResult } from '../src/types.ts';
+
+const paywallError = new UnlockApiError(
+  401,
+  'Toby Plus is required to reveal promo codes. Please subscribe or use an existing lifetime license.',
+);
+assert.equal(isTobyPlusRequiredError(paywallError), true, 'an exhausted free allowance should open Toby Plus');
+
+assert.equal(
+  isTobyPlusRequiredError(new UnlockApiError(401, 'Your session expired. Please sign in again.')),
+  false,
+  'an expired session should ask the user to sign in, not subscribe',
+);
+assert.equal(
+  isTobyPlusRequiredError(new UnlockApiError(403, paywallError.message)),
+  false,
+  'a CORS/permission failure must not be mistaken for a subscription denial',
+);
+assert.equal(
+  isTobyPlusRequiredError(new Error(paywallError.message)),
+  false,
+  'only the typed API response should trigger the paywall',
+);
+
+const unlockSource = readFileSync(new URL('../src/utils/unlock.ts', import.meta.url), 'utf8');
+assert.match(unlockSource, /new UnlockApiError\(\s*response\.status/);
+
+const cardSource = readFileSync(new URL('../src/components/DealCard.tsx', import.meta.url), 'utf8');
+assert.match(cardSource, /isTobyPlusRequiredError\(err\)/);
+assert.match(cardSource, /onPaywall\(\{\s*type:\s*'promo',\s*dealId:\s*deal\.id\s*\}\)/);
+
+console.log('promo entitlement/paywall regression checks passed');
+
+const values = new Map<string, string>();
+const storage: PendingBillingStorage = {
+  getItem: key => values.get(key) ?? null,
+  setItem: (key, value) => { values.set(key, value); },
+  removeItem: key => { values.delete(key); },
+};
+const report = {
+  query: 'coffee',
+  summary: 'Coffee savings nearby',
+  deals: [{ id: 'deal-1' }],
+  searchQueries: {},
+} as unknown as SearchResult;
+assert.equal(
+  savePendingBillingAction(storage, 'user-1', report, { type: 'promo', dealId: 'deal-1' }, 1000),
+  true,
+  'the requested deal action should be saved before checkout',
+);
+const resumed = consumePendingBillingAction(storage, 'user-1', 2000);
+assert.equal(resumed?.trigger.type, 'promo');
+assert.equal(resumed?.trigger.dealId, 'deal-1');
+assert.equal(resumed?.result.query, 'coffee');
+assert.equal(consumePendingBillingAction(storage, 'user-1', 3000), null, 'a pending action is consumed only once');
+
+assert.equal(
+  savePendingBillingAction(storage, 'user-1', report, { type: 'promo', dealId: 'deal-1' }, 1000),
+  true,
+);
+assert.equal(consumePendingBillingAction(storage, 'user-2', 2000), null, 'a different account must not inherit the action');
+
+assert.equal(
+  savePendingBillingAction(storage, 'user-1', report, { type: 'promo', dealId: 'deal-1' }, 1000),
+  true,
+);
+assert.equal(consumePendingBillingAction(storage, 'user-1', 60 * 60 * 1000 + 1001), null, 'expired pending actions must be discarded');
+
+const appSource = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+const modalSource = readFileSync(new URL('../src/components/PaywallModal.tsx', import.meta.url), 'utf8');
+assert.match(appSource, /consumePendingBillingAction/);
+assert.match(appSource, /setPendingTrigger\(\{ \.\.\.pending\.trigger/);
+assert.match(modalSource, /onCheckoutStart\(trigger, sessionData\.session\.user\.id\)/);
+
+console.log('billing-return action restoration checks passed');

@@ -20,6 +20,7 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
   const [profileOpen, setProfileOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [profileLoadFailed, setProfileLoadFailed] = useState(false);
   const [email, setEmail] = useState('');
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
@@ -35,8 +36,10 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
     setLoading(true);
     setError('');
     setMessage('');
+    setProfileLoadFailed(false);
     if (!client) {
       setError('Account services are unavailable. Please refresh and try again.');
+      setProfileLoadFailed(true);
       setLoading(false);
       return;
     }
@@ -57,7 +60,9 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
       setCity(profile?.city ?? '');
       setState(profile?.state ?? '');
       setStreetAddress(profile?.street_address ?? '');
+      setProfileLoadFailed(false);
     } catch (err) {
+      setProfileLoadFailed(true);
       setError(err instanceof Error ? err.message : 'Could not load your profile.');
     } finally {
       setLoading(false);
@@ -67,6 +72,10 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
   const saveProfile = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!client) return;
+    if (profileLoadFailed) {
+      setError('Your profile could not be loaded. Close this panel and reopen it before saving.');
+      return;
+    }
     setSaving(true);
     setError('');
     setMessage('');
@@ -83,6 +92,9 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
         street_address: streetAddress.trim() || null,
         updated_at: new Date().toISOString(),
       };
+      if (!values.first_name || !values.last_name || !values.city || !values.state) {
+        throw new Error('Enter your first name, last name, city, and state before saving.');
+      }
       const { error: saveError } = await client.from('profiles').upsert(values, { onConflict: 'id' });
       if (saveError) throw saveError;
       setMessage('Your profile has been updated.');
@@ -159,7 +171,7 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
                 </label>
                 {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
                 {message && <p role="status" className="text-sm text-emerald-300">{message}</p>}
-                <button disabled={saving} className="w-full rounded-lg bg-emerald-500 py-3 font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-60">{saving ? 'Saving…' : 'Save profile'}</button>
+                <button disabled={saving || profileLoadFailed || loading} className="w-full rounded-lg bg-emerald-500 py-3 font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-60">{saving ? 'Saving…' : 'Save profile'}</button>
               </>
             )}
           </form>

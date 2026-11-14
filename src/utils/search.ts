@@ -19,10 +19,13 @@ export async function searchDealsLive(
   const { data: sessionData } = supabase ? await supabase.auth.getSession() : { data: { session: null } };
   const accessToken = sessionData.session?.access_token;
 
-  if (!supabaseUrl || !anonKey || !accessToken) {
+  if (!supabaseUrl || !anonKey) {
     throw new Error(
-      'Live search is not configured on this deployment. The Supabase URL and anon key are missing from the runtime configuration.',
+      'Live search is not configured on this deployment. The Supabase URL and public anon key are missing from the runtime configuration.',
     );
+  }
+  if (!accessToken) {
+    throw new Error('Your Toby session expired. Please sign in again.');
   }
 
   const response = await fetch(`${supabaseUrl}/functions/v1/search-deals`, {

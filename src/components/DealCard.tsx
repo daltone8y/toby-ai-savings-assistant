@@ -21,6 +21,7 @@ import {
 import QRCode from 'qrcode';
 import type { Deal, PaywallTrigger, Confidence, LocationLabel, VerificationLabel } from '@/types';
 import { fetchPromoCode } from '@/utils/unlock';
+import { isTobyPlusRequiredError } from '@/utils/unlock-errors';
 
 const PILLAR_ICONS: Record<string, typeof Tag> = {
   A: Tag,
@@ -156,6 +157,10 @@ export function DealCard({
         try {
           setPromoCode(await fetchPromoCode(deal.promoRef));
         } catch (err) {
+          if (isTobyPlusRequiredError(err)) {
+            onPaywall({ type: 'promo', dealId: deal.id });
+            return;
+          }
           setActionError(err instanceof Error ? err.message : 'Could not reveal the promo code.');
         } finally {
           setPromoBusy(false);
@@ -166,7 +171,7 @@ export function DealCard({
       window.location.href = buildEmailHref(deal, promoCode);
       setEmailSent(true);
     },
-    [deal, qrDataUrl, promoCode],
+    [deal, qrDataUrl, promoCode, onPaywall],
   );
 
   // Run the action the visitor was attempting as soon as unlocking succeeds.
