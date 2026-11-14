@@ -6,7 +6,7 @@ import { SettingsPanel } from '@/components/SettingsPanel';
 import { AccountMenu } from '@/components/AccountMenu';
 import { PaywallModal } from '@/components/PaywallModal';
 import { TobyMascot } from '@/components/TobyMascot';
-import { searchDealsLive } from '@/utils/search';
+import { searchDealsLive, SearchLimitError } from '@/utils/search';
 import { getSupabaseClient } from '@/utils/supabase';
 import { loadSettings } from '@/utils/storage';
 import { hasActivePass, claimLicenseForSession, redeemLicenseKey } from '@/utils/unlock';
@@ -232,7 +232,13 @@ export default function App() {
         setResult(data);
         await refreshQuota();
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
+        if (err instanceof SearchLimitError) {
+          setError(null);
+          triggerNonce.current += 1;
+          setPaywallTrigger({ type: 'search', dealId: '', nonce: triggerNonce.current });
+        } else {
+          setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
+        }
       } finally {
         setIsLoading(false);
       }
@@ -269,7 +275,7 @@ export default function App() {
   const handleUnlocked = (trigger: PaywallTrigger) => {
     setUnlocked(true);
     setPaywallTrigger(null);
-    setPendingTrigger(trigger);
+    setPendingTrigger(trigger.type === 'search' ? null : trigger);
   };
 
   const showHero = !result && !isLoading && !error;
