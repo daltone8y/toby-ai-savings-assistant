@@ -10,6 +10,7 @@ import { searchDealsLive } from '@/utils/search';
 import { getSupabaseClient } from '@/utils/supabase';
 import { loadSettings } from '@/utils/storage';
 import { hasActivePass, claimLicenseForSession, redeemLicenseKey } from '@/utils/unlock';
+import { clearPendingBillingAction, consumePendingBillingAction, getPendingBillingStorage, savePendingBillingAction } from '@/utils/pending-billing';
 import type { SearchResult, PaywallTrigger, UserSettings } from '@/types';
 
 export default function App() {
@@ -40,7 +41,61 @@ export default function App() {
   const [claimNotice, setClaimNotice] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const claimRan = useRef(false);
 
-  // Restore paid status from the server after sign-in and after Stripe returns.
+  // Restore paid status after sign-in and resume the action that led to checkout.
+  useEffect(() => {
+    let alive = true;
+    const client = getSupabaseClient();
+    if (!client) return;
+    const params = new URLSearchParams(window.location.search);
+    const billingStatus = params.get('billing');
+    const billingSuccess = billingStatus === 'success';
+    const cleanBillingParam = () => {
+      const cleaned = new URL(window.location.href);
+      cleaned.searchParams.delete('billing');
+      window.history.replaceState({}, '', cleaned.toString());
+    };
+
+    if (billingStatus === 'cancelled') {
+      clearPendingBillingAction(getPendingBillingStorage());
+      cleanBillingParam();
+    }
+
+    void (async () => {
+      const attempts = billingSuccess ? 8 : 1;
+      for (let attempt = 0; attempt < attempts && alive; attempt += 1) {
+        const { data: sessionData } = await client.auth.getSession();
+        if (sessionData.session) {
+          const { data: quota } = await client.rpc('get_my_quota');
+          if (quota?.plan === 'plus') {
+            if (alive) {
+              setUnlocked(true);
+              if (billingSuccess) {
+                const pending = consumePendingBillingAction(
+                  getPendingBillingStorage(),
+                  sessionData.session.user.id,
+                );
+                if (pending) {
+                  setResult(pending.result);
+                  triggerNonce.current += 1;
+                  setPendingTrigger({ ...pending.trigger, nonce: triggerNonce.current });
+                }
+                cleanBillingParam();
+              }
+            }
+            return;
+          }
+        }
+        if (attempt + 1 < attempts) await new Promise(resolve => setTimeout(resolve, 1500));
+      }
+
+      // Keep ?billing=success and the pending action intact so a refresh can
+      // retry if Stripe's webhook is still being processed.
+      if (billingSuccess && alive) {
+        setError('Your payment is still processing. Refresh Toby in a moment; your requested action will resume once access is confirmed.');
+      }
+    })();
+    return () => { alive = false; };
+  }, []);
   useEffect(() => {
     let alive = true;
     const client = getSupabaseClient();
@@ -138,6 +193,10 @@ export default function App() {
     triggerNonce.current += 1;
     setPaywallTrigger({ ...trigger, nonce: triggerNonce.current });
   };
+
+  const handleCheckoutStart = useCallback((trigger: PaywallTrigger, userId: string) => {
+    savePendingBillingAction(getPendingBillingStorage(), userId, result, trigger);
+  }, [result]);
 
   // The paywall only closes once a license key has been verified; the action the
   // visitor was attempting then runs automatically on the originating card.
@@ -323,6 +382,7 @@ export default function App() {
         trigger={paywallTrigger}
         onClose={() => setPaywallTrigger(null)}
         onUnlocked={handleUnlocked}
+        onCheckoutStart={handleCheckoutStart}
       />
       
     </div>
