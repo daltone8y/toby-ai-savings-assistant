@@ -248,6 +248,8 @@ function extractPromoCode(content: string, searchTerm = ""): string | undefined 
     // Generic words commonly mislabeled as codes in search-result snippets.
     "ONLINE", "STORE", "MEMBER", "EXTRA", "SPECIAL", "TODAY", "AVAILABLE",
     "EXCLUSIVE", "SELECT", "CLICKING", "SHOPPING", "ORDER", "ORDERS", "WEBSITE",
+    // Common words that can appear beside "code" in scraped snippets.
+    "BOX",
   ]);
   const patterns = [
     /(?:promo|coupon|code)\s*[:#]\s*([A-Z0-9]{3,20})\b/i,
@@ -266,7 +268,11 @@ function extractPromoCode(content: string, searchTerm = ""): string | undefined 
     // Search engines often repeat the user's query beside generic labels like
     // "promo code". A product/category word (e.g. PIZZA) is not proof of a
     // merchant-issued coupon, so never treat a query term as a redeemable code.
-    if (!nonCodes.has(candidate) && !searchTerms.has(candidate)) return candidate;
+    // Three-letter alphabetic fragments are prone to false positives
+    // (for example, a product/page word such as "BOX"). Keep short codes only
+    // when they contain a digit; otherwise require at least four letters.
+    const looksLikeRealCode = candidate.length >= 4 || /\d/.test(candidate);
+    if (looksLikeRealCode && !nonCodes.has(candidate) && !searchTerms.has(candidate)) return candidate;
   }
   return undefined;
 }
@@ -436,27 +442,28 @@ function assessVerification(
     return { label: "partially-verified", note };
   }
 
-  // Has dollar savings + offer type (but no promo code)
+  // Has dollar savings + offer type (but no promo code). The source may
+  // substantiate the advertised amount, but Toby cannot test checkout itself.
   if (hasDollarSavings && hasOfferType) {
-    let note = `Specific savings amount and offer type found in source${isAggregator ? " (deal aggregator site)" : ""}.`;
+    let note = `Source lists a specific savings amount and offer type${isAggregator ? " (deal aggregator site)" : ""}; checkout has not been tested.`;
     if (hasExpiration) {
-      note += ` Expires ${expirationDate}.`;
+      note += ` Listed expiration: ${expirationDate}.`;
     } else {
       note += " No expiration date found — the offer may have expired.";
     }
-    note += " Click through to confirm the deal is still active.";
-    return { label: "verified", note };
+    note += " Confirm the offer on the merchant's site before purchasing.";
+    return { label: "partially-verified", note };
   }
 
-  // Has percent off + offer type
+  // Percentage savings are source-reported, not confirmed at checkout.
   if (hasPercentOff && hasOfferType) {
-    let note = `Percentage discount found in source${isAggregator ? " (deal aggregator site)" : ""}.`;
+    let note = `Source lists a percentage discount${isAggregator ? " (deal aggregator site)" : ""}; checkout has not been tested.`;
     if (hasExpiration) {
-      note += ` Expires ${expirationDate}.`;
+      note += ` Listed expiration: ${expirationDate}.`;
     } else {
       note += " No expiration date found — the offer may have expired.";
     }
-    note += " Click through to confirm the deal is still active and check final pricing.";
+    note += " Confirm the offer on the merchant's site before purchasing.";
     return { label: "partially-verified", note };
   }
 
@@ -733,6 +740,19 @@ async function extractDealFromResult(
       ? extractedCode
       : undefined;
   const offerType = detectOfferType(content);
+
+  // Do not return a business listing or generic article as a savings deal.
+  // For coupon, local-deal, and rebate searches, require an actual savings
+  // signal or a usable promo code tied to a stated offer. Strategy articles
+  // (pillar D) remain informational and are handled separately.
+  if (
+    pillar !== "D" &&
+    savings.confidence === "low" &&
+    !(promoCode && offerType)
+  ) {
+    return null;
+  }
+
   const expirationDate = extractExpirationDate(content);
   const location = detectLocation(result, pillar, zipCode, favoriteStores);
   const area = await assessDealArea(
@@ -1133,6 +1153,8 @@ Deno.serve(async (req: Request) => {
       unverified: 2,
     };
     dedupedDeals.sort((a, b) => {
+      // Put actionable offers found in the user's area ahead of national ones.
+      if (a.isLocal !== b.isLocal) return a.isLocal ? -1 : 1;
       const va = verificationOrder[a.verificationLabel];
       const vb = verificationOrder[b.verificationLabel];
       if (va !== vb) return va - vb;
