@@ -1031,7 +1031,7 @@ Deno.serve(async (req: Request) => {
     const areaLabel = describeUserArea(userLocation);
     const location = areaLabel ? `near ${areaLabel}` : "near me";
 
-    // 4. Claim one search from the account's free lifetime trial or this month's Plus allowance BEFORE any paid Tavily
+    // 4. Claim one search from the account's Free or Toby Plus monthly allowance BEFORE any paid Tavily
     //    call. The Postgres function is atomic, so two tabs cannot both spend
     //    the same last search.
     let reservation: Reservation;
@@ -1055,7 +1055,7 @@ Deno.serve(async (req: Request) => {
         {
           error: quota
             ? quota.plan === "free"
-              ? "You've used your five free searches. Subscribe to Toby Plus for 50 searches each month."
+              ? `You've used all five free searches this month. Your allowance resets on ${quota.periodEnd}. Subscribe to Toby Plus for 50 searches each month.`
               : `You've used all ${quota.limit} searches your plan includes this month.`
             : "You've used all your searches for this allowance.",
           code: "search_limit_reached",
@@ -1172,13 +1172,11 @@ Deno.serve(async (req: Request) => {
     const quota = quotaSnapshot ? toQuotaView(quotaSnapshot) : null;
     const limitNotice = quota
       ? quota.remaining === 0
-        ? quota.periodType === "lifetime"
-          ? "That was your fifth free search. Subscribe to Toby Plus for 50 searches each month."
-          : `That was your last search this month. Your allowance resets on ${quota.periodEnd}.`
+        ? quota.plan === "free"
+          ? `That was your last free search this month. Your allowance resets on ${quota.periodEnd}.`
+          : `That was your last Toby Plus search this month. Your allowance resets on ${quota.periodEnd}.`
         : isApproachingLimit(quota.plan, quota.remaining)
-          ? quota.periodType === "lifetime"
-            ? `You have ${quota.remaining} of your 5 free searches left.`
-            : `You have ${quota.remaining} of ${quota.limit} searches left this month.`
+          ? `You have ${quota.remaining} of ${quota.limit} searches left this month.`
           : null
       : null;
 

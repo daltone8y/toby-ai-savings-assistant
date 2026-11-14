@@ -1,5 +1,5 @@
 /**
- * Free-trial lifetime and Toby Plus monthly search-allowance bookkeeping.
+ * Monthly Free and Toby Plus search-allowance bookkeeping.
  *
  * The counting itself happens inside Postgres (`reserve_search_quota`) so two
  * concurrent searches can never both take the last free search. This module
@@ -68,7 +68,7 @@ export interface Reservation {
 }
 
 /**
- * Claim one search from this month's allowance. Returns `allowed: false` when
+ * Claim one search from the current calendar month's allowance. Returns `allowed: false` when
  * the allowance is already used up (the row is not incremented in that case).
  */
 export async function reserveSearch(

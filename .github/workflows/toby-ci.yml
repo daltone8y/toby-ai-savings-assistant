@@ -18,6 +18,20 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: toby_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d toby_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -36,3 +50,18 @@ jobs:
         run: npm run check:extraction
       - name: Stripe webhook and license regression checks
         run: npm run check:stripe
+      - name: Monthly quota and subscription configuration regression check
+        run: npm run check:quota
+      - name: Apply and test monthly quota SQL in isolated PostgreSQL
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker cp scripts/quota-test-fixture.sql "$POSTGRES_CONTAINER:/tmp/quota-test-fixture.sql"
+          docker cp supabase/migrations/20261114000000_toby_monthly_free_quota.sql "$POSTGRES_CONTAINER:/tmp/toby-monthly-quota.sql"
+          docker cp scripts/quota-test-assertions.sql "$POSTGRES_CONTAINER:/tmp/quota-test-assertions.sql"
+          docker exec "$POSTGRES_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d toby_test -f /tmp/quota-test-fixture.sql
+          docker exec "$POSTGRES_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d toby_test -f /tmp/toby-monthly-quota.sql
+          docker exec "$POSTGRES_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d toby_test -f /tmp/quota-test-assertions.sql
+      - name: Promo entitlement/paywall regression check
+        run: npm run check:promo-paywall

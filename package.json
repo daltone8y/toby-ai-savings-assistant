@@ -11,8 +11,10 @@
     "typecheck": "tsc --noEmit -p tsconfig.app.json",
     "check:extraction": "npx --yes tsx@4.20.6 scripts/check-extraction.ts",
     "check:paywall": "node scripts/check-paywall.mjs",
+    "check:promo-paywall": "npx --yes tsx@4.20.6 scripts/check-promo-paywall.ts",
     "check:stripe": "npx --yes tsx@4.20.6 scripts/check-stripe-issuer.ts",
-    "setup:plans": "npx --yes tsx@4.20.6 scripts/setup-stripe-plans.ts"
+    "setup:plans": "npx --yes tsx@4.20.6 scripts/setup-stripe-plans.ts",
+    "check:quota": "node scripts/check-quota.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.57.4",

@@ -9,6 +9,7 @@
 
 import { getSupabaseAnonKey, getSupabaseUrl } from '@/utils/config';
 import { getSupabaseClient } from '@/utils/supabase';
+import { UnlockApiError } from '@/utils/unlock-errors';
 
 const TOKEN_KEY = 'toby_unlock_token';
 const EXPIRES_KEY = 'toby_unlock_expires';
@@ -29,13 +30,21 @@ function supabaseUrl(): string {
 }
 
 function anonKey(): string {
-  return getSupabaseAnonKey();
+  const key = getSupabaseAnonKey();
+  if (!key) {
+    throw new Error(
+      'The unlock service is not configured on this deployment. The Supabase public anon key is missing from the runtime configuration.',
+    );
+  }
+  return key;
 }
 
 function requestHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  const key = anonKey();
   return {
     'Content-Type': 'application/json',
-    Authorization: `Bearer ${anonKey()}`,
+    apikey: key,
+    Authorization: `Bearer ${key}`,
     ...extra,
   };
 }
@@ -50,7 +59,8 @@ async function callUnlockFunction(body: unknown, extraHeaders: Record<string, st
   const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
 
   if (!response.ok) {
-    throw new Error(
+    throw new UnlockApiError(
+      response.status,
       typeof payload.error === 'string' ? payload.error : 'Could not complete the request.',
     );
   }
@@ -119,8 +129,12 @@ export async function redeemLicenseKey(licenseKey: string): Promise<UnlockToken>
  * capped at a small number of redemptions.
  */
 export async function claimLicenseForSession(sessionId: string): Promise<string> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (anonKey()) headers.Authorization = `Bearer ${anonKey()}`;
+  const key = anonKey();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    apikey: key,
+    Authorization: `Bearer ${key}`,
+  };
 
   const response = await fetch(`${supabaseUrl()}/functions/v1/claim-license`, {
     method: 'POST',

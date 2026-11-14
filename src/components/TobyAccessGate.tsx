@@ -152,6 +152,9 @@ export function TobyAccessGate({ children }: Props) {
         street_address: streetAddress.trim() || null,
         updated_at: new Date().toISOString(),
       };
+      if (!values.first_name || !values.last_name || !values.city || !values.state) {
+        throw new Error('Enter your first name, last name, city, and state before saving.');
+      }
       const { error: saveError } = await client.from('profiles').upsert(values, { onConflict: 'id' });
       if (saveError) throw saveError;
       setProfile(values);

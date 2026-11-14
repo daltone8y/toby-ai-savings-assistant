@@ -218,6 +218,29 @@ async function main(): Promise<void> {
     check('canceled subscription status is recorded', canceled.body.status === 'canceled');
   }
 
+  // --------------------------------------- subscription checkout session
+  section('Subscription checkout waits for lifecycle event');
+  {
+    const userId = '00000000-0000-4000-8000-000000000001';
+    const checkoutBody = sessionEvent({
+      mode: 'subscription',
+      client_reference_id: userId,
+      subscription: 'sub_test_monthly_123',
+    });
+    const { impl, calls } = stubFetch([]);
+    const result = await handleStripeWebhook(checkoutBody, sign(checkoutBody, nowSec), {
+      supabaseUrl: 'https://stub.supabase.co',
+      serviceRoleKey: 'service-role-key',
+      webhookSecret: SECRET,
+      fetchImpl: impl,
+      nowMs: now,
+    });
+    check('paid subscription checkout is acknowledged', result.status === 200, JSON.stringify(result.body));
+    check('checkout waits for the authoritative subscription lifecycle event', result.body.awaiting === 'subscription_lifecycle_event');
+    check('checkout links to the signed-in Toby account', result.body.user_id === userId);
+    check('checkout session does not write a partial subscription row', calls.length === 0, `writes: ${calls.length}`);
+  }
+
   // -------------------------------------------------- happy path: paid -> key
   section('Paid checkout issues a key');
   {
