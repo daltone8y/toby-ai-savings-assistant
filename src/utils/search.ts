@@ -2,6 +2,13 @@ import type { UserSettings, SearchResult, Pillar } from '@/types';
 import { getSupabaseAnonKey, getSupabaseUrl } from '@/utils/config';
 import { getSupabaseClient } from '@/utils/supabase';
 
+export class SearchLimitError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SearchLimitError';
+  }
+}
+
 const PILLAR_LABELS: Record<Pillar, string> = {
   A: 'Coupons & Cash-Back',
   B: 'Local Deals & Events',
@@ -44,6 +51,9 @@ export async function searchDealsLive(
 
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
+    if (response.status === 402 && body.code === 'search_limit_reached') {
+      throw new SearchLimitError(body.error || 'Your search allowance is used up.');
+    }
     if (response.status === 429) {
       throw new Error('Too many searches in a row. Please wait a moment and try again.');
     }
