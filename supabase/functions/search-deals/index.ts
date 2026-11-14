@@ -422,14 +422,15 @@ function assessVerification(
     result.url.toLowerCase(),
   );
 
-  // Strong evidence: has promo code + dollar savings + offer type
+  // Even a well-described code has not been redeemed by Toby. Never label
+  // it as verified until a merchant checkout confirms it.
   if (hasPromoCode && hasDollarSavings && hasOfferType) {
-    let note = "Specific promo code, savings amount, and offer type found in source.";
+    let note = "Source lists a promo code and specific savings amount; Toby has not tested the code at checkout.";
     if (hasExpiration) {
-      note += ` Expires ${expirationDate}.`;
+      note += ` Listed expiration: ${expirationDate}.`;
     }
-    note += " Verify the code works at checkout before purchasing.";
-    return { label: "verified", note };
+    note += " Confirm the discount on the merchant's checkout page before purchasing.";
+    return { label: "partially-verified", note };
   }
 
   // Has promo code + some offer type (but no exact dollar amount)
