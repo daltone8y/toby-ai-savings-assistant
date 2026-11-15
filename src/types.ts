@@ -4,9 +4,17 @@ export type Confidence = 'high' | 'medium' | 'low';
 
 export type SearchStatus = 'loading' | 'success' | 'no-results' | 'error';
 
-export type LocationLabel = 'local' | 'national' | 'store-specific' | 'unverified';
+export type LocationLabel =
+  | 'local'
+  | 'outside-area'
+  | 'national'
+  | 'store-specific'
+  | 'unverified';
 
 export type VerificationLabel = 'verified' | 'partially-verified' | 'unverified';
+
+/** What a deal's link actually points at. */
+export type LinkType = 'offer' | 'homepage' | 'listing';
 
 export interface Deal {
   id: string;
@@ -39,6 +47,14 @@ export interface Deal {
   verificationNote: string;
   expirationDate?: string;
   offerType?: string;
+  /** Whether destinationUrl is a specific offer, a listing, or a homepage. */
+  linkType?: LinkType;
+  /** Shown when the link is not a direct offer page. */
+  linkNote?: string;
+  /** Why a shown promo code can be trusted. */
+  promoSourceNote?: string;
+  /** Set when a code was found but withheld as unreliable. */
+  promoRejectedNote?: string;
 }
 
 export interface SearchResult {
