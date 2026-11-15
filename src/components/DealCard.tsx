@@ -46,6 +46,7 @@ const LOCATION_STYLES: Record<LocationLabel, { label: string; icon: typeof MapPi
   local: { label: 'Local', icon: MapPin, className: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30' },
   national: { label: 'National', icon: Tag, className: 'text-blue-400 bg-blue-500/10 border-blue-500/30' },
   'store-specific': { label: 'Store-Specific', icon: Store, className: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30' },
+  'outside-area': { label: 'Outside Your Area', icon: MapPin, className: 'text-amber-400 bg-amber-500/10 border-amber-500/30' },
   unverified: { label: 'Location Not Verified', icon: ShieldQuestion, className: 'text-slate-400 bg-slate-500/10 border-slate-500/30' },
 };
 
@@ -112,11 +113,12 @@ export function DealCard({
 
   const PillarIcon = PILLAR_ICONS[deal.pillar] ?? Zap;
   const hasSavingsAmount = deal.estimatedSavings != null && deal.estimatedSavings > 0;
-  const conf = CONFIDENCE_STYLES[deal.savingsConfidence];
+  const conf = CONFIDENCE_STYLES[deal.savingsConfidence] ?? CONFIDENCE_STYLES.low;
   const ConfIcon = conf.icon;
-  const loc = LOCATION_STYLES[deal.locationLabel];
+  // Older saved results may carry a label this build does not know yet.
+  const loc = LOCATION_STYLES[deal.locationLabel] ?? LOCATION_STYLES.unverified;
   const LocIcon = loc.icon;
-  const verif = VERIFICATION_STYLES[deal.verificationLabel];
+  const verif = VERIFICATION_STYLES[deal.verificationLabel] ?? VERIFICATION_STYLES.unverified;
   const VerifIcon = verif.icon;
   const isExpired = deal.expirationDate?.includes('may be expired');
 
@@ -236,16 +238,20 @@ export function DealCard({
             <h3 className="text-white font-semibold text-base sm:text-lg leading-tight">
               {deal.businessName}
             </h3>
-            {/* Source link */}
+            {/* Link to the offer itself; the source is named separately so a
+                homepage-only result is never presented as the deal page. */}
             <a
-              href={deal.sourceUrl}
+              href={deal.destinationUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-emerald-400 transition-colors mt-1"
             >
               <ExternalLink className="w-3 h-3" />
-              {deal.sourceName}
+              {deal.linkType === 'homepage' ? 'Visit business site' : 'View this offer'}
             </a>
+            <span className="block text-[11px] text-slate-500 mt-0.5">
+              via {deal.sourceName}
+            </span>
           </div>
         </div>
 
@@ -307,6 +313,11 @@ export function DealCard({
           {deal.verificationNote}
         </p>
 
+        {/* Honest note when the link is not a direct offer page */}
+        {deal.linkNote && (
+          <p className="text-xs text-slate-500 italic mb-3 leading-relaxed">{deal.linkNote}</p>
+        )}
+
         {/* Savings note */}
         {deal.savingsNote && (
           <p className="text-xs text-slate-500 italic mb-3 leading-relaxed">
@@ -316,6 +327,14 @@ export function DealCard({
 
         {/* Description */}
         <p className="text-sm text-slate-300 leading-relaxed mb-4">{deal.description}</p>
+
+        {/* Why a withheld code was withheld, or where a shown code comes from */}
+        {deal.promoRejectedNote && (
+          <p className="text-xs text-slate-500 italic mb-3 leading-relaxed">{deal.promoRejectedNote}</p>
+        )}
+        {deal.hasPromo && deal.promoSourceNote && (
+          <p className="text-xs text-emerald-400/80 mb-2 leading-relaxed">{deal.promoSourceNote}</p>
+        )}
 
         {/* Promo code — the real code never reaches the browser until unlocked */}
         {(deal.hasPromo || promoCode) && (
