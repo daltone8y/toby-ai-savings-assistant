@@ -3,7 +3,17 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { jsonResponse, resolveCors } from "../_shared/cors.ts";
 import { sealJson, getUnlockSecret, type SecretStore } from "../_shared/crypto.ts";
 import { clientIp, consumeRateLimit } from "../_shared/rateLimit.ts";
-import { extractExpirationDate, extractSavings } from "../_shared/extraction.ts";
+import { extractOfferExpiry, extractSavings } from "../_shared/extraction.ts";
+import {
+  assessPromoCode,
+  classifyLink,
+  isMisleadingResult,
+  normalizeUrlForCompare,
+  offerSignature,
+  relevanceScore,
+  type LinkClassification,
+  type LinkType,
+} from "../_shared/offerQuality.ts";
 import {
   SAME_METRO_MILES,
   describeUserArea,
@@ -89,7 +99,18 @@ interface DealResult {
   verificationLabel: VerificationLabel;
   verificationNote: string;
   expirationDate?: string;
+  /** True when the source's own expiry date is already in the past. */
+  expired?: boolean;
   offerType?: string;
+  /** Whether destinationUrl is a specific offer page, a listing, or a homepage. */
+  linkType: LinkType;
+  linkNote?: string;
+  /** Why a code found in the source can be trusted. */
+  promoSourceNote?: string;
+  /** Set when a code was found but withheld, so the card can say so. */
+  promoRejectedNote?: string;
+  /** Subject-word match strength against the user's query. */
+  relevanceScore: number;
 }
 
 interface QueryParts {
@@ -215,7 +236,7 @@ function extractMerchant(
 
 function detectOfferType(content: string): string | undefined {
   const lower = content.toLowerCase();
-  if (/coupon\s*code|promo\s*code|promo\s*code/.test(lower)) return "Coupon Code";
+  if (/coupon\s*code|promo\s*code|voucher\s*code|gift\s*code/.test(lower)) return "Coupon Code";
   if (/cashback|cash\s*back/.test(lower)) return "Cash Back";
   if (/rebate/.test(lower)) return "Rebate";
   if (/buy\s+one\s+get\s+one|bogo/.test(lower)) return "BOGO";
@@ -228,24 +249,9 @@ function detectOfferType(content: string): string | undefined {
   return undefined;
 }
 
-// ---------------------------------------------------------------------------
-// Promo code extraction — improved
-// ---------------------------------------------------------------------------
-
-function extractPromoCode(content: string): string | undefined {
-  const patterns = [
-    /(?:promo|coupon|code)\s*[:#]\s*([A-Z0-9]{3,20})\b/i,
-    /use\s+code\s+([A-Z0-9]{3,20})\b/i,
-    /code\s+([A-Z0-9]{3,20})\s+at\s+checkout/i,
-    /promo\s*code\s*[:\s]+([A-Z0-9]{3,20})\b/i,
-    /with\s+code\s+([A-Z0-9]{3,20})\b/i,
-  ];
-  for (const pattern of patterns) {
-    const match = content.match(pattern);
-    if (match) return match[1].toUpperCase();
-  }
-  return undefined;
-}
+// Promo codes are handled by assessPromoCode() in _shared/offerQuality.ts, which
+// only returns a code when a coupon publisher or the merchant itself published
+// it and the snippet does not call it expired.
 
 // ---------------------------------------------------------------------------
 // Location detection — evidence-based, not keyword-based
@@ -365,12 +371,12 @@ function assessVerification(
   result: TavilyResult,
   savings: { amount?: number; note: string; confidence: Confidence },
   promoCode: string | undefined,
-  expirationDate: string | undefined,
+  expiry: { label: string; expired: boolean } | undefined,
   offerType: string | undefined,
   pillar: string,
+  link: LinkClassification,
 ): { label: VerificationLabel; note: string } {
-  const content = result.content || "";
-  const contentLower = content.toLowerCase();
+  const expirationDate = expiry?.label;
 
   // Pillar D is advice, not a verifiable deal
   if (pillar === "D") {
@@ -380,83 +386,70 @@ function assessVerification(
     };
   }
 
-  // Check for strong evidence: promo code + savings amount + offer type
+  // The source itself says the offer is over.
+  if (expiry?.expired) {
+    return {
+      label: "unverified",
+      note: `The source gives an expiry date of ${expirationDate}, which has already passed. Confirm a current offer before relying on this.`,
+    };
+  }
+
   const hasPromoCode = !!promoCode;
   const hasDollarSavings = savings.confidence === "high";
   const hasPercentOff = savings.confidence === "medium";
   const hasOfferType = !!offerType;
   const hasExpiration = !!expirationDate;
 
-  // Is this a coupon/deal aggregator page? (RetailMeNot, Slickdeals, etc.)
-  const isAggregator = /retailmenot|slickdeals|couponfollow|coupons\.com|dealnews|bradsdeals|groupon|cashbackmonitor/.test(
-    result.url.toLowerCase(),
-  );
-
-  // Strong evidence: has promo code + dollar savings + offer type
-  if (hasPromoCode && hasDollarSavings && hasOfferType) {
-    let note = "Specific promo code, savings amount, and offer type found in source.";
-    if (hasExpiration) {
-      note += ` Expires ${expirationDate}.`;
-    }
-    note += " Verify the code works at checkout before purchasing.";
-    return { label: "verified", note };
+  // A homepage has no offer page to point at, so it can never be "verified".
+  if (link.type === "homepage") {
+    return {
+      label: hasPromoCode || hasOfferType || hasDollarSavings ? "partially-verified" : "unverified",
+      note: "The link is the business homepage rather than a specific offer, so the offer details could not be confirmed. Look for the current deal on the site.",
+    };
   }
 
-  // Has promo code + some offer type (but no exact dollar amount)
+  // Strongest: a code we can attribute to a publisher or the merchant, plus a type.
   if (hasPromoCode && hasOfferType) {
-    let note = "Promo code and offer type found in source, but exact savings could not be confirmed.";
-    if (hasExpiration) {
-      note += ` Expires ${expirationDate}.`;
-    }
+    let note = "Promo code and offer type confirmed in the source.";
+    if (hasExpiration) note += ` Expires ${expirationDate}.`;
     note += " Test the code at checkout to confirm the discount.";
-    return { label: "partially-verified", note };
-  }
-
-  // Has dollar savings + offer type (but no promo code)
-  if (hasDollarSavings && hasOfferType) {
-    let note = `Specific savings amount and offer type found in source${isAggregator ? " (deal aggregator site)" : ""}.`;
-    if (hasExpiration) {
-      note += ` Expires ${expirationDate}.`;
-    } else {
-      note += " No expiration date found — the offer may have expired.";
-    }
-    note += " Click through to confirm the deal is still active.";
     return { label: "verified", note };
   }
 
-  // Has percent off + offer type
+  // A concrete amount, a named offer type and a live expiry date.
+  if (hasDollarSavings && hasOfferType && hasExpiration) {
+    return {
+      label: "verified",
+      note: `Specific savings amount, offer type and expiry (${expirationDate}) found in the source. Click through to confirm it is still active.`,
+    };
+  }
+
+  // A concrete amount without a date: real, but it may already be over.
+  if (hasDollarSavings && hasOfferType) {
+    return {
+      label: "partially-verified",
+      note: "Specific savings amount and offer type found in the source, but no expiry date. Click through to confirm the deal is still active.",
+    };
+  }
+
   if (hasPercentOff && hasOfferType) {
-    let note = `Percentage discount found in source${isAggregator ? " (deal aggregator site)" : ""}.`;
-    if (hasExpiration) {
-      note += ` Expires ${expirationDate}.`;
-    } else {
-      note += " No expiration date found — the offer may have expired.";
-    }
+    let note = "Percentage discount found in the source.";
+    if (hasExpiration) note += ` Expires ${expirationDate}.`;
+    else note += " No expiration date found — the offer may have expired.";
     note += " Click through to confirm the deal is still active and check final pricing.";
     return { label: "partially-verified", note };
   }
 
-  // Has offer type but no specific savings
   if (hasOfferType) {
-    let note = `Offer found${isAggregator ? " on deal aggregator site" : ""}, but specific savings details could not be extracted from the source.`;
-    if (hasExpiration) {
-      note += ` Expires ${expirationDate}.`;
-    }
+    let note = "Offer found in the source, but the specific savings could not be extracted.";
+    if (hasExpiration) note += ` Expires ${expirationDate}.`;
     note += " Click through to check current pricing and offer details.";
     return { label: "partially-verified", note };
   }
 
-  // No specific offer details found at all
-  if (contentLower.includes("deal") || contentLower.includes("offer") || contentLower.includes("discount")) {
-    return {
-      label: "unverified",
-      note: "Page mentions deals or offers but no specific deal details could be extracted. Check the source link to see if a current offer is available.",
-    };
-  }
-
   return {
     label: "unverified",
-    note: "No specific deal details found in the source content. This may be a general information page rather than an active offer. Check the link to verify.",
+    note: "No specific deal details could be extracted from this page. Treat it as a lead and check the link before counting on a saving.",
   };
 }
 
@@ -464,13 +457,8 @@ function assessVerification(
 // Relevance filtering — improved to filter out non-deal pages
 // ---------------------------------------------------------------------------
 
-function isRelevant(result: TavilyResult, term: string, pillar: string): boolean {
-  const text = `${result.title} ${result.content}`.toLowerCase();
-  const queryWords = term.toLowerCase().split(/\s+/).filter((w) => w.length > 2);
-  const matchedWords = queryWords.filter((w) => text.includes(w));
-
-  // Require at least one significant query word to appear in the result
-  if (matchedWords.length === 0 && queryWords.length > 0) return false;
+function isRelevant(result: TavilyResult, pillar: string): boolean {
+  // Query-subject matching is handled by relevanceScore() before this runs.
 
   // Filter out obvious junk pages
   const junkPatterns = [
@@ -485,6 +473,7 @@ function isRelevant(result: TavilyResult, term: string, pillar: string): boolean
 
   // For deal pillars (A, B, C), filter out pages with no deal-related terms
   if (pillar !== "D") {
+    const text = `${result.title} ${result.content}`.toLowerCase();
     const dealTerms = /deal|offer|discount|sale|save|special|coupon|promo|rebate|clearance|bogo|cashback|cash\s*back|off\b/i;
     if (!dealTerms.test(text)) return false;
   }
@@ -500,24 +489,55 @@ function isRelevant(result: TavilyResult, term: string, pillar: string): boolean
 // ---------------------------------------------------------------------------
 
 function deduplicateDeals(deals: DealResult[]): DealResult[] {
-  const seen = new Set<string>();
-  const result: DealResult[] = [];
+  const kept: DealResult[] = [];
+  const urlIndex = new Map<string, number>();
+  const signatureIndex = new Map<string, number>();
+  const verificationRank: Record<VerificationLabel, number> = {
+    verified: 0,
+    "partially-verified": 1,
+    unverified: 2,
+  };
+
+  // Higher is better: stronger verification, then a real code, then a bigger
+  // saving, then relevance, then a fuller description.
+  const strength = (deal: DealResult): number[] => [
+    -verificationRank[deal.verificationLabel],
+    deal.hasPromo ? 1 : 0,
+    deal.estimatedSavings ?? 0,
+    deal.relevanceScore,
+    deal.description.length,
+  ];
+
+  const isStronger = (candidate: DealResult, current: DealResult): boolean => {
+    const a = strength(candidate);
+    const b = strength(current);
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] !== b[i]) return a[i] > b[i];
+    }
+    return false;
+  };
 
   for (const deal of deals) {
-    // Deduplicate by normalized URL
-    const normalizedUrl = deal.sourceUrl.replace(/\/$/, "").toLowerCase();
-    if (seen.has(normalizedUrl)) continue;
+    // Same page (tracking params ignored) or the same concrete offer seen on a
+    // second site is one deal: keep the best-supported version of it.
+    const urlKey = normalizeUrlForCompare(deal.destinationUrl);
+    const signature = offerSignature(deal);
+    const existingAt =
+      urlIndex.get(urlKey) ?? (signature ? signatureIndex.get(signature) : undefined);
 
-    // Deduplicate by similar business name (first 30 chars, case-insensitive)
-    const nameKey = deal.businessName.substring(0, 30).toLowerCase().trim();
-    if (seen.has(nameKey)) continue;
+    if (existingAt === undefined) {
+      urlIndex.set(urlKey, kept.length);
+      if (signature) signatureIndex.set(signature, kept.length);
+      kept.push(deal);
+      continue;
+    }
 
-    seen.add(normalizedUrl);
-    seen.add(nameKey);
-    result.push(deal);
+    urlIndex.set(urlKey, existingAt);
+    if (signature) signatureIndex.set(signature, existingAt);
+    if (isStronger(deal, kept[existingAt])) kept[existingAt] = deal;
   }
 
-  return result;
+  return kept;
 }
 
 // ---------------------------------------------------------------------------
