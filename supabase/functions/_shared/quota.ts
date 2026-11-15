@@ -19,6 +19,7 @@ export interface QuotaSnapshot {
   /** First day of the next calendar month (UTC), ISO date. */
   periodEnd: string | null;
   periodType: 'lifetime' | 'monthly';
+  unlimited: boolean;
 }
 
 function asNumber(value: unknown, fallback = 0): number {
@@ -50,14 +51,16 @@ export function normalizeQuota(raw: unknown): QuotaSnapshot | null {
     periodStart: asDate(record.period_start ?? record.periodStart),
     periodEnd: record.periodEnd == null && record.period_end == null ? null : asDate(record.period_end ?? record.periodEnd),
     periodType: record.periodType === 'lifetime' ? 'lifetime' : 'monthly',
+    unlimited: record.unlimited === true,
   };
 }
 
 export async function readQuota(
   client: SupabaseClient,
   userId: string,
+  isOwner = false,
 ): Promise<QuotaSnapshot | null> {
-  const { data, error } = await client.rpc("get_search_quota", { p_user_id: userId });
+  const { data, error } = await client.rpc("get_search_quota", { p_user_id: userId, p_is_owner: isOwner });
   if (error) return null;
   return normalizeQuota(data);
 }
@@ -74,8 +77,9 @@ export interface Reservation {
 export async function reserveSearch(
   client: SupabaseClient,
   userId: string,
+  isOwner = false,
 ): Promise<Reservation> {
-  const { data, error } = await client.rpc("reserve_search_quota", { p_user_id: userId });
+  const { data, error } = await client.rpc("reserve_search_quota", { p_user_id: userId, p_is_owner: isOwner });
   if (error) throw new Error(`quota reservation failed: ${error.message}`);
   const quota = normalizeQuota(data);
   if (!quota) throw new Error("quota reservation returned no data");
@@ -108,6 +112,7 @@ export interface QuotaView {
   periodStart: string;
   periodEnd: string;
   canSearch: boolean;
+  unlimited: boolean;
 }
 
 export function toQuotaView(quota: QuotaSnapshot): QuotaView {
@@ -118,6 +123,7 @@ export function toQuotaView(quota: QuotaSnapshot): QuotaView {
     remaining: quota.remaining,
     periodStart: quota.periodStart,
     periodEnd: quota.periodEnd,
-    canSearch: quota.remaining > 0,
+    canSearch: quota.unlimited || quota.remaining > 0,
+    unlimited: quota.unlimited,
   };
 }
