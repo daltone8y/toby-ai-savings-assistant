@@ -417,7 +417,7 @@ export function DealCard({
           <div className="mb-4 p-4 bg-white rounded-xl flex flex-col items-center gap-2 animate-scale-in">
             <img src={qrDataUrl} alt="QR code for deal link" className="w-48 h-48" />
             <p className="text-xs text-slate-600 text-center">
-              Scan this at the register with your phone camera
+              Scan to open this offer on your phone. Any promo code or eligibility steps may still apply.
             </p>
           </div>
         )}
@@ -443,7 +443,7 @@ export function DealCard({
             className="flex-1 flex items-center justify-center gap-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white text-sm font-medium py-2.5 rounded-lg transition-colors"
           >
             <Mail className="w-4 h-4 text-emerald-400" />
-            {emailSent ? 'Deal Sent!' : 'Email This Deal'}
+            {emailSent ? 'Email Draft Opened' : 'Open Email Draft'}
           </button>
         </div>
       </div>
