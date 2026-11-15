@@ -40,7 +40,7 @@ export function TobyAccessGate({ children }: Props) {
         .select('first_name,last_name,city,state,street_address')
         .eq('id', userId)
         .maybeSingle();
-      if (!alive) return;
+      if (!alive || activeUserId !== userId) return;
       if (profileError) {
         setProfileLoadFailed(true);
         setError('We could not load your Toby profile. Please try again before saving changes.');
