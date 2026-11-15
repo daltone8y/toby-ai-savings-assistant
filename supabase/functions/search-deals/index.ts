@@ -1123,7 +1123,8 @@ Deno.serve(async (req: Request) => {
     // Deduplicate across all pillars
     const dedupedDeals = deduplicateDeals(allDeals);
 
-    // Sort: verified deals with savings first, then partially-verified, then unverified
+    // Sort: best-supported first, then nearby, then the closest match to what
+    // the user typed, then the bigger saving.
     const verificationOrder: Record<VerificationLabel, number> = {
       verified: 0,
       "partially-verified": 1,
@@ -1133,6 +1134,21 @@ Deno.serve(async (req: Request) => {
       const va = verificationOrder[a.verificationLabel];
       const vb = verificationOrder[b.verificationLabel];
       if (va !== vb) return va - vb;
+
+      // A verified local offer beats a verified nationwide one.
+      if (a.isLocal !== b.isLocal) return a.isLocal ? -1 : 1;
+      if (
+        a.isLocal &&
+        b.isLocal &&
+        a.distanceMiles != null &&
+        b.distanceMiles != null &&
+        a.distanceMiles !== b.distanceMiles
+      ) {
+        return a.distanceMiles - b.distanceMiles;
+      }
+
+      if (a.relevanceScore !== b.relevanceScore) return b.relevanceScore - a.relevanceScore;
+
       if (a.estimatedSavings != null && b.estimatedSavings != null) {
         return b.estimatedSavings - a.estimatedSavings;
       }
