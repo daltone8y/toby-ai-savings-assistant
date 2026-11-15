@@ -451,6 +451,7 @@ export default function App() {
       {/* Modals */}
       <SettingsPanel
         open={settingsOpen}
+        settings={settings}
         onClose={() => setSettingsOpen(false)}
         onSaved={handleSettingsSaved}
       />
