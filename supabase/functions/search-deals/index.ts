@@ -705,6 +705,7 @@ async function extractDealFromResult(
   result: TavilyResult,
   pillar: string,
   pillarLabel: string,
+  term: string,
   index: number,
   secret: string | null,
   zipCode?: string,
@@ -714,13 +715,17 @@ async function extractDealFromResult(
 ): Promise<DealResult | null> {
   if (!result.title || !result.url) return null;
 
+  const link = classifyLink(result.url);
+  if (link.type === "invalid") return null;
+
   const content = result.content || "";
   const hostname = extractHostname(result.url);
   const savings = extractSavings(content);
-  const extractedCode = extractPromoCode(content);
-  const promoCode = extractedCode;
+  const promo = assessPromoCode(content, result.title, result.url);
+  const promoCode = promo.code;
   const offerType = detectOfferType(content);
-  const expirationDate = extractExpirationDate(content);
+  const expiry = extractOfferExpiry(content);
+  const relevance = relevanceScore(result, term);
   const merchant = extractMerchant(result, hostname);
   const location = detectLocation(result, pillar, zipCode, favoriteStores);
   const area = await assessDealArea(
@@ -734,17 +739,18 @@ async function extractDealFromResult(
     result,
     savings,
     promoCode,
-    expirationDate,
+    expiry,
     offerType,
     pillar,
+    link,
   );
 
   // The code itself never leaves the server: the client gets a sealed handle it
   // can only exchange for the code through unlock-deal.
   const promoRef =
-    extractedCode && secret
+    promoCode && secret
       ? await sealJson(secret, {
-          c: extractedCode,
+          c: promoCode,
           exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
         })
       : undefined;
@@ -759,12 +765,16 @@ async function extractDealFromResult(
     estimatedSavings: savings.amount,
     savingsNote: savings.note,
     savingsConfidence: savings.confidence,
-    hasPromo: !!extractedCode,
+    hasPromo: !!promoCode,
+    promoSourceNote: promo.sourceNote,
+    promoRejectedNote: promo.rejectedReason
+      ? `A promo code in this source was withheld (${promo.rejectedReason}), so no code is shown.`
+      : undefined,
     promoRef,
     destinationUrl: result.url,
     sourceUrl: result.url,
     sourceName: hostname,
-    steps: buildSteps(result, !!extractedCode, pillarLabel, offerType),
+    steps: buildSteps(result, !!promoCode, pillarLabel, offerType),
     isLocal: area.isLocal,
     distance: area.distance,
     distanceMiles: area.distanceMiles,
@@ -772,8 +782,12 @@ async function extractDealFromResult(
     locationNote: area.note,
     verificationLabel: verification.label,
     verificationNote: verification.note,
-    expirationDate,
+    expirationDate: expiry?.label,
+    expired: expiry?.expired ?? false,
     offerType,
+    linkType: link.type,
+    linkNote: link.note || undefined,
+    relevanceScore: relevance.score,
   };
 }
 
@@ -815,11 +829,34 @@ async function searchPillar(
   const deals: DealResult[] = [];
 
   for (let i = 0; i < (data.results || []).length; i++) {
-    if (!isRelevant(data.results[i], term, pillarConfig.pillar)) continue;
+    const result = data.results[i];
+    if (!result.title || !result.url) continue;
+
+    // Pages the source already calls expired or unavailable are never shown.
+    if (isMisleadingResult(result)) continue;
+
+    // The result has to be about what the user actually asked for, not merely
+    // mention the word "deal".
+    if (relevanceScore(result, term).matched === 0) continue;
+
+    if (!isRelevant(result, pillarConfig.pillar)) continue;
+
+    const link = classifyLink(result.url);
+    if (link.type === "invalid") continue;
+
+    // A bare business homepage with no concrete offer is not a deal.
+    if (link.type === "homepage") {
+      const content = result.content || "";
+      if (extractSavings(content).confidence === "low" && !detectOfferType(content)) {
+        continue;
+      }
+    }
+
     const deal = await extractDealFromResult(
-      data.results[i],
+      result,
       pillarConfig.pillar,
       pillarConfig.label,
+      term,
       i,
       secret,
       zipCode,
@@ -827,7 +864,13 @@ async function searchPillar(
       userLocation,
       geoDeps,
     );
-    if (deal) deals.push(deal);
+    if (!deal) continue;
+
+    // The source's own expiry date is in the past: drop it rather than show a
+    // deal the user cannot use.
+    if (deal.expired) continue;
+
+    deals.push(deal);
   }
 
   return deals;
