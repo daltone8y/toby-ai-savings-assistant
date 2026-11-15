@@ -178,25 +178,89 @@ begin
 end;
 $$;
 
--- The browser can only read its own quota. SECURITY DEFINER is narrowly scoped
--- to auth.uid() and the signed JWT email; no user id is accepted from the client.
+-- Let signed-in users read only their own free-trial usage row.
+-- This keeps the browser quota lookup SECURITY INVOKER and protected by RLS.
+alter table public.free_trial_usage enable row level security;
+drop policy if exists free_trial_usage_select_own on public.free_trial_usage;
+create policy free_trial_usage_select_own on public.free_trial_usage
+  for select to authenticated
+  using ((select auth.uid()) = user_id);
+grant select on public.free_trial_usage to authenticated;
+
 create or replace function public.get_my_quota()
 returns jsonb
 language plpgsql
 stable
-security definer
+security invoker
 set search_path = ''
 as $$
 declare
   v_uid uuid := auth.uid();
   v_email text := lower(btrim(coalesce(auth.jwt() ->> 'email', '')));
   v_is_owner boolean := v_email = 'daltone8y@gmail.com';
+  v_plan text := 'free';
+  v_limit integer;
+  v_period date := public.current_period_start();
+  v_used integer := 0;
+  v_subscription public.subscriptions;
 begin
   if v_uid is null then
     raise exception 'Not authenticated' using errcode = '42501';
   end if;
 
-  return public.get_search_quota(v_uid, v_is_owner);
+  select * into v_subscription
+  from public.subscriptions
+  where user_id = v_uid;
+
+  if found and v_subscription.plan = 'plus' then
+    if v_subscription.status in ('active', 'trialing')
+       and v_subscription.current_period_end is not null
+       and v_subscription.current_period_end > now() then
+      v_plan := 'plus';
+    elsif v_subscription.status = 'canceled'
+       and v_subscription.current_period_end is not null
+       and v_subscription.current_period_end > now() then
+      v_plan := 'plus';
+    end if;
+  end if;
+
+  v_limit := public.plan_search_limit(v_plan);
+
+  if v_plan = 'plus' then
+    select coalesce(used, 0) into v_used
+    from public.search_usage
+    where user_id = v_uid and period_start = v_period;
+    v_used := coalesce(v_used, 0);
+
+    return jsonb_build_object(
+      'plan', v_plan,
+      'limit', case when v_is_owner then 0 else v_limit end,
+      'used', v_used,
+      'remaining', case when v_is_owner then 0 else greatest(v_limit - v_used, 0) end,
+      'unlimited', v_is_owner,
+      'periodType', 'monthly',
+      'periodStart', v_period,
+      'periodEnd', (v_period + interval '1 month')::date,
+      'cancelAtPeriodEnd', coalesce(v_subscription.cancel_at_period_end, false),
+      'currentPeriodEnd', v_subscription.current_period_end
+    );
+  end if;
+
+  select coalesce(used, 0) into v_used
+  from public.free_trial_usage
+  where user_id = v_uid;
+  v_used := coalesce(v_used, 0);
+
+  return jsonb_build_object(
+    'plan', 'free',
+    'limit', case when v_is_owner then 0 else 5 end,
+    'used', v_used,
+    'remaining', case when v_is_owner then 0 else greatest(5 - v_used, 0) end,
+    'unlimited', v_is_owner,
+    'periodType', 'lifetime',
+    'periodStart', '1970-01-01',
+    'periodEnd', null
+  );
 end;
 $$;
 
