@@ -22,4 +22,9 @@ window.__TOBY_CONFIG__ = {
 };
 EOF
 
+# serve.py registers the manifest/service-worker MIME types that Alpine's
+# stdlib mimetypes does not know about.
+if [ -f /usr/local/bin/serve.py ]; then
+  exec python3 /usr/local/bin/serve.py
+fi
 exec python3 -m http.server "${PORT:-3000}" --bind 0.0.0.0
