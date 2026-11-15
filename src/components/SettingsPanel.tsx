@@ -1,15 +1,16 @@
 import { useEffect, useState } from 'react';
 import { MapPin, Store, Mail, X, Plus, Trash2, Settings as SettingsIcon } from 'lucide-react';
 import type { UserSettings } from '@/types';
-import { loadSettings, saveSettings } from '@/utils/storage';
+import { saveSettings } from '@/utils/storage';
 
 interface SettingsPanelProps {
   open: boolean;
+  settings: UserSettings;
   onClose: () => void;
   onSaved: (settings: UserSettings) => void;
 }
 
-export function SettingsPanel({ open, onClose, onSaved }: SettingsPanelProps) {
+export function SettingsPanel({ open, onClose, onSaved, settings }: SettingsPanelProps) {
   const [zipCode, setZipCode] = useState('');
   const [storeInput, setStoreInput] = useState('');
   const [favoriteStores, setFavoriteStores] = useState<string[]>([]);
@@ -17,13 +18,12 @@ export function SettingsPanel({ open, onClose, onSaved }: SettingsPanelProps) {
 
   useEffect(() => {
     if (open) {
-      const s = loadSettings();
-      setZipCode(s.zipCode);
-      setFavoriteStores(s.favoriteStores);
-      setEmail(s.email);
+      setZipCode(settings.zipCode);
+      setFavoriteStores(settings.favoriteStores);
+      setEmail(settings.email);
       setStoreInput('');
     }
-  }, [open]);
+  }, [open, settings]);
 
   const addStore = () => {
     const trimmed = storeInput.trim();

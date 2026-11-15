@@ -210,7 +210,7 @@ Deno.serve(async (req) => {
     const legacyPassValid = Boolean(
       pass && pass.kind === "pass" && typeof pass.exp === "number" && pass.exp > Date.now()
     );
-    const accessToken = (req.headers.get("Authorization") || "").replace(/^Bearer\\s+/i, "").trim();
+    const accessToken = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
     let subscriberValid = false;
     if (accessToken) {
       const anonKey = Deno.env.get("SUPABASE_ANON_KEY") || "";

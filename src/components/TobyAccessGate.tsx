@@ -34,13 +34,15 @@ export function TobyAccessGate({ children }: Props) {
     if (!client) { setChecking(false); return; }
     let alive = true;
     let activeUserId: string | null = null;
+    let profileRequest = 0;
     const loadProfile = async (userId: string) => {
+      const requestId = ++profileRequest;
       const { data, error: profileError } = await client
         .from('profiles')
         .select('first_name,last_name,city,state,street_address')
         .eq('id', userId)
         .maybeSingle();
-      if (!alive) return;
+      if (!alive || activeUserId !== userId || requestId !== profileRequest) return;
       if (profileError) {
         setProfileLoadFailed(true);
         setError('We could not load your Toby profile. Please try again before saving changes.');
