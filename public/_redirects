@@ -1,0 +1,4 @@
+# Cloudflare Pages SPA fallback.
+# Real files always win over these rules, so /sw.js, /manifest.webmanifest and
+# the icons are served as-is; only unknown paths fall back to the app shell.
+/*    /index.html    200
