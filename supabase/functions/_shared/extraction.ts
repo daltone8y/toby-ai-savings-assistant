@@ -61,29 +61,36 @@ function resolveCalendarDate(
   return { date: candidate, hadYear: false };
 }
 
-function formatResolvedDate(
+export interface OfferExpiry {
+  /** The date exactly as the source phrased it, plus an expiry warning. */
+  label: string;
+  /** True when the resolved date is already in the past. */
+  expired: boolean;
+}
+
+function expiryFromMatch(
   raw: string,
   resolved: ResolvedDate | null,
   now: Date,
-): string {
+): OfferExpiry {
   const label = raw.replace(/\s+/g, " ").trim();
-  if (!resolved) return label;
-  if (resolved.date.getTime() < now.getTime() - DAY_MS) {
-    return `${label} (may be expired)`;
-  }
-  return label;
+  if (!resolved) return { label, expired: false };
+  const expired = resolved.date.getTime() < now.getTime() - DAY_MS;
+  return { label: expired ? `${label} (may be expired)` : label, expired };
 }
 
 /**
- * Extracts an expiry date from scraped offer content.
+ * Extracts an expiry date from scraped offer content, with a structured flag.
  *
  * Handles "expires October 31", "valid through 12/31/2025", "ends 11/15" and
  * similar phrasings. Yearless dates resolve forward instead of into the past.
+ * `expired` lets the search pipeline drop a deal the source already retired
+ * instead of showing it behind an "Expired" badge.
  */
-export function extractExpirationDate(
+export function extractOfferExpiry(
   content: string,
   now: Date = new Date(),
-): string | undefined {
+): OfferExpiry | undefined {
   const monthDay = String.raw`([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:\s*,?\s*(\d{2,4}))?`;
   const trigger = String.raw`(?:expir(?:e[sd]?|ation|ing)|valid\s+(?:through|until|till)|ends?|through|until|till|good\s+(?:through|until))`;
 
@@ -101,7 +108,7 @@ export function extractExpirationDate(
       match[3],
       now,
     );
-    return formatResolvedDate(match[0], resolved, now);
+    return expiryFromMatch(match[0], resolved, now);
   }
 
   const numericPattern = new RegExp(
@@ -119,10 +126,18 @@ export function extractExpirationDate(
       parts[2],
       now,
     );
-    return formatResolvedDate(numeric[0], resolved, now);
+    return expiryFromMatch(numeric[0], resolved, now);
   }
 
   return undefined;
+}
+
+/** Backwards-compatible string form of {@link extractOfferExpiry}. */
+export function extractExpirationDate(
+  content: string,
+  now: Date = new Date(),
+): string | undefined {
+  return extractOfferExpiry(content, now)?.label;
 }
 
 function toAmount(raw: string): number {
