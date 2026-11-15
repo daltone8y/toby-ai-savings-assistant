@@ -98,7 +98,11 @@ try {
   const manifestHref = await page.evaluate(
     () => document.querySelector('link[rel="manifest"]')?.getAttribute('href') ?? null
   );
-  check('index.html links a web app manifest', manifestHref === '/manifest.webmanifest', String(manifestHref));
+  check(
+    'index.html links a web app manifest',
+    typeof manifestHref === 'string' && manifestHref.startsWith('/manifest.webmanifest'),
+    String(manifestHref)
+  );
 
   // 2. Manifest content meets Chrome install criteria and Toby branding.
   const manifestRes = await fetch(`${base}/manifest.webmanifest`);

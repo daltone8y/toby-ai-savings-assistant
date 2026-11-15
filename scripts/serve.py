@@ -49,6 +49,10 @@ class TobyHandler(SimpleHTTPRequestHandler):
         if path in NO_STORE:
             self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
             self.send_header("Pragma", "no-cache")
+        elif path == "/" or path.endswith(".html"):
+            # Revalidate the app shell so a new deploy (including its manifest
+            # link) reaches browsers that cached an older index.html.
+            self.send_header("Cache-Control", "no-cache")
         if path == "/sw.js":
             self.send_header("Service-Worker-Allowed", "/")
         self.send_header("X-Content-Type-Options", "nosniff")
