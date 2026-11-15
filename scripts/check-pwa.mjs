@@ -8,6 +8,7 @@
  *  - the app still renders (existing functionality unaffected)
  *
  * Usage: npm run build && node scripts/check-pwa.mjs
+ *        PWA_BASE_URL=https://your-app node scripts/check-pwa.mjs  (live deployment)
  * Exits non-zero on the first failed assertion.
  */
 import http from 'node:http';
@@ -76,8 +77,13 @@ const server = http.createServer(async (req, res) => {
   res.end('not found');
 });
 
-await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-const base = `http://127.0.0.1:${server.address().port}`;
+// PWA_BASE_URL targets an already-running deployment instead of the local dist/.
+const externalBase = (process.env.PWA_BASE_URL ?? '').replace(/\/+$/, '');
+if (!externalBase) {
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+}
+const base = externalBase || `http://127.0.0.1:${server.address().port}`;
+console.log(`Target: ${base}`);
 
 let browser;
 try {
@@ -147,7 +153,7 @@ try {
   console.log(`FAIL  runner — ${error instanceof Error ? error.message : String(error)}`);
 } finally {
   if (browser) await browser.close();
-  server.close();
+  if (!externalBase) server.close();
 }
 
 console.log(`\n${passed.length} passed, ${failures.length} failed`);
