@@ -382,6 +382,18 @@ export function DealCard({
         {/* Description */}
         <p className="text-sm text-slate-300 leading-relaxed mb-4">{deal.description}</p>
 
+        {/* Conditions Toby extracted from the offer page */}
+        {deal.offerDetails && deal.offerDetails.length > 0 && (
+          <div className="mb-4 rounded-lg border border-slate-700 bg-slate-950/40 p-3">
+            <p className="text-xs font-semibold uppercase tracking-wider text-emerald-400 mb-2">Offer details Toby found</p>
+            <ul className="space-y-1.5">
+              {deal.offerDetails.map((detail, index) => (
+                <li key={`${index}-${detail}`} className="text-xs text-slate-300 leading-relaxed">• {detail}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+
         {/* Promo code — the real code never reaches the browser until unlocked */}
         {(deal.hasPromo || promoCode) && (
           <div className="mb-4">
