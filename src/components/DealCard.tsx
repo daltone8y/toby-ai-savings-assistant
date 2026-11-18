@@ -17,11 +17,13 @@ import {
   Calendar,
   LoaderCircle,
   AlertCircle,
+  Users,
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import type { Deal, PaywallTrigger, Confidence, LocationLabel, VerificationLabel } from '@/types';
 import { fetchPromoCode } from '@/utils/unlock';
 import { isTobyPlusRequiredError } from '@/utils/unlock-errors';
+import { getSupabaseClient } from '@/utils/supabase';
 
 const PILLAR_ICONS: Record<string, typeof Tag> = {
   A: Tag,
@@ -109,6 +111,11 @@ export function DealCard({
   const [emailSent, setEmailSent] = useState(false);
   const [generatingQR, setGeneratingQR] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [shareFriends, setShareFriends] = useState<Array<{ member_id: string; username: string; display_name: string }>>([]);
+  const [shareRecipient, setShareRecipient] = useState('');
+  const [shareBusy, setShareBusy] = useState(false);
+  const [shareMessage, setShareMessage] = useState<string | null>(null);
   const handledTrigger = useRef<string | null>(null);
 
   const PillarIcon = PILLAR_ICONS[deal.pillar] ?? Zap;
@@ -208,6 +215,41 @@ export function DealCard({
   const handleRevealPromo = () => {
     if (promoCode) return;
     requestOrRun('promo');
+  };
+
+  const openShare = async () => {
+    const client = getSupabaseClient();
+    if (!client) { setActionError('Account services are unavailable.'); return; }
+    setShareOpen(true); setShareMessage(null); setActionError(null); setShareBusy(true);
+    const { data, error } = await client.rpc('list_toby_connections');
+    if (error) setActionError(error.message);
+    else setShareFriends((data ?? []).filter((item: { status: string }) => item.status === 'accepted'));
+    setShareBusy(false);
+  };
+
+  const shareWithFriend = async () => {
+    const client = getSupabaseClient();
+    if (!client || !shareRecipient) return;
+    setShareBusy(true); setShareMessage(null); setActionError(null);
+    try {
+      const { data: auth } = await client.auth.getUser();
+      if (!auth.user) throw new Error('Please sign in to share a deal.');
+      const safeSnapshot = {
+        businessName: deal.businessName, merchant: deal.merchant ?? null,
+        description: deal.description, estimatedSavings: deal.estimatedSavings ?? null,
+        destinationUrl: deal.destinationUrl, sourceUrl: deal.sourceUrl,
+        sourceName: deal.sourceName, expirationDate: deal.expirationDate ?? null,
+        offerType: deal.offerType ?? null, locationNote: deal.locationNote,
+        sharedAt: new Date().toISOString(),
+      };
+      const { error } = await client.from('toby_deal_shares').insert({
+        sender_id: auth.user.id, recipient_id: shareRecipient, deal_snapshot: safeSnapshot,
+      });
+      if (error) throw error;
+      setShareMessage('Deal shared with your Toby friend.');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not share this deal.');
+    } finally { setShareBusy(false); }
   };
 
   const handleEmailDeal = () => {
@@ -429,6 +471,18 @@ export function DealCard({
           </div>
         )}
 
+        <div className="mb-3">
+          <button type="button" onClick={()=>void openShare()} className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 hover:border-emerald-500/50"><Users className="h-4 w-4 text-emerald-400"/>Share with Toby friend</button>
+          {shareOpen && <div className="mt-3 space-y-2 rounded-xl border border-slate-700 bg-slate-950/70 p-3">
+            <div className="flex items-center justify-between"><p className="text-sm font-semibold text-white">Send this deal</p><button type="button" onClick={()=>setShareOpen(false)} className="text-xs text-slate-400 hover:text-white">Close</button></div>
+            {shareBusy && <p className="text-xs text-slate-400">Loading friends…</p>}
+            {!shareBusy && shareFriends.length===0 && <p className="text-xs text-slate-400">Add a Toby friend first, then you can share deals here.</p>}
+            {shareFriends.length>0 && <div className="flex gap-2"><select value={shareRecipient} onChange={e=>setShareRecipient(e.target.value)} className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-800 p-2 text-sm text-white"><option value="">Choose a friend</option>{shareFriends.map(friend=><option key={friend.member_id} value={friend.member_id}>{friend.display_name} (@{friend.username})</option>)}</select><button type="button" disabled={!shareRecipient||shareBusy} onClick={()=>void shareWithFriend()} className="rounded-lg bg-emerald-500 px-3 py-2 text-xs font-semibold text-slate-950 disabled:opacity-50">Send</button></div>}
+            {shareMessage && <p role="status" className="text-xs text-emerald-300">{shareMessage}</p>}
+            {actionError && <p role="alert" className="text-xs text-red-300">{actionError}</p>}
+            <p className="text-[11px] text-slate-500">Shared deal details include the original source link. Hidden promo codes and private account details are never included.</p>
+          </div>}
+        </div>
         {/* Action buttons */}
         <div className="flex flex-col sm:flex-row gap-2">
           <button
