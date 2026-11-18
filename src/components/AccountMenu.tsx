@@ -41,6 +41,8 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
   const [interests, setInterests] = useState<string[]>([]);
   const [bio, setBio] = useState('');
   const [avatarUrl, setAvatarUrl] = useState('');
+  const [avatarPreview, setAvatarPreview] = useState('');
+  const [photoUploading, setPhotoUploading] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
@@ -80,12 +82,51 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
       setInterests(profile?.interests ?? []);
       setBio(profile?.bio ?? '');
       setAvatarUrl(profile?.avatar_url ?? '');
+      if (profile?.avatar_url) {
+        const { data: photo } = await client.storage.from('toby-profile-photos').createSignedUrl(profile.avatar_url, 3600);
+        setAvatarPreview(photo?.signedUrl ?? '');
+      } else setAvatarPreview('');
       setProfileLoadFailed(false);
     } catch (err) {
       setProfileLoadFailed(true);
       setError(err instanceof Error ? err.message : 'Could not load your profile.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const uploadProfilePhoto = async (file?: File) => {
+    if (!client || !file) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      setError('Choose a JPG, PNG, or WebP image.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setError('Your photo must be 5 MB or smaller.');
+      return;
+    }
+    setPhotoUploading(true);
+    setError('');
+    try {
+      const { data: auth } = await client.auth.getUser();
+      if (!auth.user) throw new Error('Please sign in again to upload a photo.');
+      const extension = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
+      const path = `${auth.user.id}/${crypto.randomUUID()}.${extension}`;
+      const { error: uploadError } = await client.storage.from('toby-profile-photos').upload(path, file, { contentType: file.type, upsert: false });
+      if (uploadError) throw uploadError;
+      const { error: saveError } = await client.from('profiles').update({ avatar_url: path, updated_at: new Date().toISOString() }).eq('id', auth.user.id);
+      if (saveError) {
+        await client.storage.from('toby-profile-photos').remove([path]);
+        throw saveError;
+      }
+      const { data: photo } = await client.storage.from('toby-profile-photos').createSignedUrl(path, 3600);
+      setAvatarUrl(path);
+      setAvatarPreview(photo?.signedUrl ?? '');
+      setMessage('Profile photo updated.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not upload your photo.');
+    } finally {
+      setPhotoUploading(false);
     }
   };
 
@@ -115,7 +156,6 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
         age_group: ageGroup || null,
         interests,
         bio: bio.trim() || null,
-        avatar_url: avatarUrl.trim() || null,
         updated_at: new Date().toISOString(),
       };
       if (!values.first_name || !values.last_name || !values.city || !values.state) {
@@ -210,9 +250,17 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
                       </select>
                     </label>
                   </div>
-                  <label className="block text-sm text-slate-300">Profile photo URL <span className="text-slate-500">(photo upload coming later)</span>
-                    <input value={avatarUrl} onChange={e => setAvatarUrl(e.target.value)} placeholder="Optional image link" className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 p-3 text-white" />
-                  </label>
+                  <div className="space-y-2">
+                    <span className="block text-sm text-slate-300">Profile picture</span>
+                    <div className="flex items-center gap-3">
+                      {avatarPreview ? <img src={avatarPreview} alt="Your profile" className="h-16 w-16 rounded-full object-cover border border-slate-600" /> : <div className="h-16 w-16 rounded-full bg-slate-700 flex items-center justify-center text-slate-400"><UserRound className="h-7 w-7" /></div>}
+                      <label className="cursor-pointer rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-200 hover:border-emerald-500/50">
+                        {photoUploading ? 'Uploading…' : 'Choose photo'}
+                        <input type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" disabled={photoUploading} onChange={e => { const file = e.target.files?.[0]; void uploadProfilePhoto(file); e.currentTarget.value = ''; }} />
+                      </label>
+                    </div>
+                    <p className="text-xs text-slate-500">JPG, PNG, or WebP · max 5 MB. Only you can access this photo for now.</p>
+                  </div>
                   <label className="block text-sm text-slate-300">Short bio<textarea value={bio} onChange={e => setBio(e.target.value)} maxLength={240} rows={2} placeholder="A little about you…" className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 p-3 text-white" /></label>
                 </div>
                 <div className="space-y-3 rounded-xl border border-slate-700 bg-slate-800/40 p-4">
