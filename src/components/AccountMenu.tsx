@@ -44,7 +44,6 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
   const [ageGroup, setAgeGroup] = useState('');
   const [interests, setInterests] = useState<string[]>([]);
   const [bio, setBio] = useState('');
-  const [avatarUrl, setAvatarUrl] = useState('');
   const [avatarPreview, setAvatarPreview] = useState('');
   const [photoUploading, setPhotoUploading] = useState(false);
   const [message, setMessage] = useState('');
@@ -86,7 +85,6 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
       setAgeGroup(profile?.age_group ?? '');
       setInterests(profile?.interests ?? []);
       setBio(profile?.bio ?? '');
-      setAvatarUrl(profile?.avatar_url ?? '');
       if (profile?.avatar_url) {
         const { data: photo } = await client.storage.from('toby-profile-photos').createSignedUrl(profile.avatar_url, 3600);
         setAvatarPreview(photo?.signedUrl ?? '');
@@ -125,7 +123,6 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
         throw saveError;
       }
       const { data: photo } = await client.storage.from('toby-profile-photos').createSignedUrl(path, 3600);
-      setAvatarUrl(path);
       setAvatarPreview(photo?.signedUrl ?? '');
       setMessage('Profile photo updated.');
     } catch (err) {
