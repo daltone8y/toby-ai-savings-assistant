@@ -51,6 +51,8 @@ interface TavilyResult {
   title: string;
   url: string;
   content: string;
+  /** Full extracted page content when Tavily can retrieve it. */
+  raw_content?: string | null;
   score?: number;
 }
 
@@ -106,7 +108,7 @@ const PILLAR_CONFIG = [
     pillar: "A",
     label: "Coupons & Cash-Back",
     query: ({ term, stores }: QueryParts) =>
-      `${term} coupon code promo code discount ${stores} ${SEARCH_YEAR}`,
+      `${term} coupon code promo code discount Groupon deal terms ${stores} ${SEARCH_YEAR}`,
   },
   {
     pillar: "B",
@@ -863,6 +865,9 @@ async function searchPillar(
       query: searchQuery,
       search_depth: "advanced",
       max_results: 5,
+      // Ask Tavily to retrieve the actual page text, not only its search snippet.
+      // This lets Toby extract offer terms and codes from readable source pages.
+      include_raw_content: "markdown",
       include_answer: true,
     }),
   });
@@ -874,10 +879,18 @@ async function searchPillar(
   const data = (await response.json()) as TavilyResponse;
   const deals: DealResult[] = [];
 
-  for (let i = 0; i < (data.results || []).length; i++) {
-    if (!isRelevant(data.results[i], term, pillarConfig.pillar)) continue;
+  // Prefer the extracted page body, but retain the search snippet as a fallback.
+  // Cap the text sent through extraction so unusually long pages cannot overwhelm
+  // a single search request or make deal parsing unnecessarily expensive.
+  const sourceResults = (data.results || []).map((result) => ({
+    ...result,
+    content: (result.raw_content || result.content || "").trim().slice(0, 18000),
+  }));
+
+  for (let i = 0; i < sourceResults.length; i++) {
+    if (!isRelevant(sourceResults[i], term, pillarConfig.pillar)) continue;
     const deal = await extractDealFromResult(
-      data.results[i],
+      sourceResults[i],
       term,
       pillarConfig.pillar,
       pillarConfig.label,
