@@ -9,6 +9,7 @@
 
 const PRODUCTION_ORIGINS = [
   "https://toby-ai-savings-assistant.pages.dev",
+  "https://tobydigsdeals.com",
 ];
 
 const DEV_ORIGINS = [
