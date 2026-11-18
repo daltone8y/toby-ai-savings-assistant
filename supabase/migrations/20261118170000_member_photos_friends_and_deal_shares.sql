@@ -34,6 +34,9 @@ create table if not exists public.toby_friendships (
 
 create index if not exists toby_friendships_addressee_status_idx on public.toby_friendships(addressee_id, status);
 create index if not exists toby_friendships_requester_status_idx on public.toby_friendships(requester_id, status);
+-- Treat the pair as unordered so two members cannot create duplicate requests in opposite directions.
+create unique index if not exists toby_friendships_unique_unordered_pair
+  on public.toby_friendships (least(requester_id, addressee_id), greatest(requester_id, addressee_id));
 alter table public.toby_friendships enable row level security;
 
 create policy "Members can view friendship requests involving them"
@@ -106,6 +109,9 @@ with check (
   )
 );
 
-grant select, insert, update, delete on public.toby_friendships to authenticated;
+grant select, insert, delete on public.toby_friendships to authenticated;
+-- Recipients may change only the request status/timestamp, never rewrite either member ID.
+revoke update on public.toby_friendships from authenticated;
+grant update (status, updated_at) on public.toby_friendships to authenticated;
 grant select, insert, delete on public.toby_blocks to authenticated;
 grant select, insert on public.toby_deal_shares to authenticated;
