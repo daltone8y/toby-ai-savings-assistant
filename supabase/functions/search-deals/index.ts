@@ -966,6 +966,9 @@ Deno.serve(async (req: Request) => {
       );
     }
 
+    // This identity comes from Supabase Auth's validated user record, never request JSON.
+    const isOwner = user.email?.trim().toLowerCase() === "daltone8y@gmail.com";
+
     // 2. A completed profile is required before a search may spend a credit.
     //    Street address and ZIP stay optional, so privacy is never a paywall.
     const { data: profileData, error: profileError } = await supabase
@@ -1060,7 +1063,7 @@ Deno.serve(async (req: Request) => {
     //    the same last search.
     let reservation: Reservation;
     try {
-      reservation = await reserveSearch(supabase, user.id);
+      reservation = await reserveSearch(supabase, user.id, isOwner);
     } catch (quotaError) {
       console.error(
         "quota reservation failed",
@@ -1194,9 +1197,9 @@ Deno.serve(async (req: Request) => {
       await refund();
     }
 
-    const quotaSnapshot = charged ? reservation.quota : await readQuota(supabase, user.id);
+    const quotaSnapshot = charged ? reservation.quota : await readQuota(supabase, user.id, isOwner);
     const quota = quotaSnapshot ? toQuotaView(quotaSnapshot) : null;
-    const limitNotice = quota
+    const limitNotice = quota && !quota.unlimited
       ? quota.remaining === 0
         ? quota.periodType === "lifetime"
           ? "That was your fifth free search. Subscribe to Toby Plus for 50 searches each month."
