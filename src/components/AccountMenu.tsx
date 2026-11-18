@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ChevronDown, UserRound, Settings, LogOut, X, Camera } from 'lucide-react';
+import { ChevronDown, UserRound, Settings, LogOut, X } from 'lucide-react';
 import { getSupabaseClient } from '@/utils/supabase';
 
 interface Profile {
