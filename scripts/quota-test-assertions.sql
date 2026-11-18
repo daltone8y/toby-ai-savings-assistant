@@ -1,0 +1,90 @@
+-- Runs against the exact combined Toby migration in an isolated PostgreSQL database.
+do $$
+declare
+ v jsonb; i integer; free_id uuid:='00000000-0000-4000-8000-000000000001';
+ plus_id uuid:='00000000-0000-4000-8000-000000000002';
+ owner_id uuid:='00000000-0000-4000-8000-000000000003';
+ v_used bigint;
+begin
+ v:=public.get_search_quota(free_id,false);
+ if v->>'plan'<>'free' or (v->>'limit')::int<>5 or (v->>'used')::int<>0 or (v->>'remaining')::int<>5 or v->>'periodType'<>'monthly'
+ then raise exception 'Free monthly reset failed: %',v; end if;
+ for i in 1..5 loop
+  v:=public.reserve_search_quota(free_id,false);
+  if (v->>'allowed')::boolean is distinct from true or (v->>'used')::int<>i or (v->>'remaining')::int<>5-i
+  then raise exception 'Free search % failed: %',i,v; end if;
+ end loop;
+ v:=public.reserve_search_quota(free_id,false);
+ if (v->>'allowed')::boolean is distinct from false then raise exception 'Free 6th search allowed: %',v; end if;
+ perform public.release_search_quota(free_id,'free',false);
+ v:=public.reserve_search_quota(free_id,false);
+ if (v->>'allowed')::boolean is distinct from true or (v->>'used')::int<>5 then raise exception 'Free refund failed: %',v; end if;
+
+ v:=public.get_search_quota(plus_id,false);
+ if v->>'plan'<>'plus' or (v->>'limit')::int<>50 or (v->>'used')::int<>0 or (v->>'remaining')::int<>50
+ then raise exception 'Plus monthly reset failed: %',v; end if;
+ for i in 1..50 loop
+  v:=public.reserve_search_quota(plus_id,false);
+  if (v->>'allowed')::boolean is distinct from true or (v->>'used')::int<>i or (v->>'remaining')::int<>50-i
+  then raise exception 'Plus search % failed: %',i,v; end if;
+ end loop;
+ v:=public.reserve_search_quota(plus_id,false);
+ if (v->>'allowed')::boolean is distinct from false then raise exception 'Plus 51st search allowed: %',v; end if;
+
+ -- Upgrade keeps the current-month usage count.
+ insert into public.subscriptions(user_id,plan,status,current_period_end)
+ values(free_id,'plus','active',now()+interval '30 days')
+ on conflict(user_id) do update set plan='plus',status='active',current_period_end=excluded.current_period_end;
+ v:=public.get_search_quota(free_id,false);
+ if v->>'plan'<>'plus' or (v->>'used')::int<>5 or (v->>'remaining')::int<>45
+ then raise exception 'Upgrade accounting failed: %',v; end if;
+
+ update public.subscriptions set status='canceled',current_period_end=now()+interval '1 day' where user_id=plus_id;
+ if public.effective_plan(plus_id)<>'plus' then raise exception 'Cancellation removed paid access too early'; end if;
+ update public.subscriptions set current_period_end=now()-interval '1 second' where user_id=plus_id;
+ if public.effective_plan(plus_id)<>'free' then raise exception 'Expired subscription kept paid access'; end if;
+
+ -- Migration reset the owner counter to zero; owner reservations are unlimited.
+ v:=public.get_search_quota(owner_id,true);
+ if (v->>'unlimited')::boolean is distinct from true or (v->>'used')::int<>0 or (v->>'limit')::int<>0
+ then raise exception 'Owner counter did not start at zero: %',v; end if;
+ for i in 1..12 loop
+  v:=public.reserve_search_quota(owner_id,true);
+  if (v->>'allowed')::boolean is distinct from true or (v->>'unlimited')::boolean is distinct from true
+  then raise exception 'Owner search % rejected: %',i,v; end if;
+ end loop;
+ perform public.release_search_quota(owner_id,'free',true);
+ select used into v_used from public.toby_owner_usage where user_id=owner_id;
+ if v_used<>11 then raise exception 'Owner failed-search refund expected 11, got %',v_used; end if;
+ v:=public.get_search_quota(owner_id,true);
+ if (v->>'used')::int<>11 or (v->>'unlimited')::boolean is distinct from true
+ then raise exception 'Owner counter did not remain accurate: %',v; end if;
+end;
+$$;
+
+-- The browser-facing quota RPC must expose only the signed-in user's own counter.
+begin;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000003',true);
+select set_config('request.jwt.claims','{"sub":"00000000-0000-4000-8000-000000000003","email":"daltone8y@gmail.com","role":"authenticated"}',true);
+set local role authenticated;
+do $$ declare v jsonb; begin
+ v:=public.get_my_quota();
+ if (v->>'unlimited')::boolean is distinct from true or (v->>'used')::int<>11
+ then raise exception 'Owner SECURITY INVOKER quota read failed: %',v; end if;
+end $$;
+reset role;
+rollback;
+
+begin;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+select set_config('request.jwt.claims','{"sub":"00000000-0000-4000-8000-000000000001","email":"free-test@example.invalid","role":"authenticated"}',true);
+set local role authenticated;
+do $$ declare v jsonb; begin
+ v:=public.get_my_quota();
+ if (v->>'unlimited')::boolean is distinct from false or (v->>'limit')::int<>50 or (v->>'used')::int<>5
+ then raise exception 'Free-to-Plus authenticated quota read failed: %',v; end if;
+end $$;
+reset role;
+rollback;
+
+do $$ begin raise notice 'Toby monthly and owner quota SQL checks passed'; end $$;
