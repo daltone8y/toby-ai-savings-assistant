@@ -13,13 +13,22 @@ Deno.serve(async (req: Request) => {
   const anonKey = Deno.env.get("SUPABASE_ANON_KEY") || "";
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
   const stripeKey = Deno.env.get("STRIPE_SECRET_KEY") || "";
-  const priceId = Deno.env.get("STRIPE_PRICE_MONTHLY") || "";
+  const monthlyPriceId = Deno.env.get("STRIPE_PRICE_MONTHLY") || "";
+  const annualPriceId = Deno.env.get("STRIPE_PRICE_ANNUAL") || "";
   const appUrl = (Deno.env.get("TOBY_APP_URL") || "").replace(/\/+$/, "");
   const token = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
 
-  if (!supabaseUrl || !anonKey || !serviceKey || !stripeKey || !priceId || !appUrl) {
-    return jsonResponse({ error: "Monthly checkout is not configured yet." }, 503, cors);
+  if (!supabaseUrl || !anonKey || !serviceKey || !stripeKey || !monthlyPriceId || !annualPriceId || !appUrl) {
+    return jsonResponse({ error: "Toby Plus checkout is not fully configured yet." }, 503, cors);
   }
+  let requestedInterval: "month" | "year" = "year";
+  try {
+    const body = await req.json();
+    if (body?.interval === "month" || body?.interval === "year") requestedInterval = body.interval;
+  } catch {
+    // Default to the promoted annual offer for older app versions.
+  }
+  const priceId = requestedInterval === "year" ? annualPriceId : monthlyPriceId;
   if (!token) return jsonResponse({ error: "Please sign in before subscribing." }, 401, cors);
 
   const authClient = createClient(supabaseUrl, anonKey);
@@ -56,7 +65,7 @@ Deno.serve(async (req: Request) => {
 
   if (alreadyHasPaidAccess) {
     return jsonResponse(
-      { error: "Your Toby Plus subscription is already active. Refresh Toby to see your 50 monthly searches." },
+      { error: "Your Toby Plus subscription is already active. Refresh Toby to see your monthly search allowance." },
       409,
       cors,
     );
@@ -71,7 +80,11 @@ Deno.serve(async (req: Request) => {
   form.set("line_items[0][price]", priceId);
   form.set("line_items[0][quantity]", "1");
   form.set("metadata[user_id]", data.user.id);
+  form.set("metadata[billing_interval]", requestedInterval);
+  form.set("metadata[annual_promo]", requestedInterval === "year" ? "true" : "false");
   form.set("subscription_data[metadata][user_id]", data.user.id);
+  form.set("subscription_data[metadata][billing_interval]", requestedInterval);
+  form.set("subscription_data[metadata][annual_promo]", requestedInterval === "year" ? "true" : "false");
   form.set("allow_promotion_codes", "true");
 
   const response = await fetch("https://api.stripe.com/v1/checkout/sessions", {
