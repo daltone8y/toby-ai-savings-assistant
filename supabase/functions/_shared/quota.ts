@@ -1,5 +1,5 @@
 /**
- * Free-trial lifetime and Toby Plus monthly search-allowance bookkeeping.
+ * Monthly Free and Toby Plus allowances, plus the owner's lifetime usage counter.
  *
  * The counting itself happens inside Postgres (`reserve_search_quota`) so two
  * concurrent searches can never both take the last free search. This module
