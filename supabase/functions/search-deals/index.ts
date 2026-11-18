@@ -93,6 +93,7 @@ interface DealResult {
   verificationNote: string;
   expirationDate?: string;
   offerType?: string;
+  offerDetails?: string[];
 }
 
 interface QueryParts {
@@ -215,6 +216,28 @@ function extractMerchant(
 // ---------------------------------------------------------------------------
 // Offer type detection
 // ---------------------------------------------------------------------------
+
+/** Pull concise, actionable restrictions and eligibility details from the source. */
+function extractOfferDetails(content: string): string[] {
+  const sentences = content
+    .replace(/\s+/g, " ")
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((part) => part.trim())
+    .filter((part) => part.length >= 18 && part.length <= 260);
+  const evidence = /minimum purchase|minimum order|orders? over|new customers?|first[- ]time|first order|one per customer|limit(?:ed)? to|while supplies last|participating (?:locations|stores)|online only|in[- ]store only|excludes?|not valid|cannot be combined|cannot be used|subscription|required|membership|required|delivery only|pickup only|valid (?:from|through|until)|expires?\b|redeem(?:able)? (?:online|in store)|promo code|coupon code/i;
+  const seen = new Set<string>();
+  const details: string[] = [];
+  for (const sentence of sentences) {
+    if (!evidence.test(sentence)) continue;
+    const clean = sentence.replace(/^[-*•\\s]+/, "").trim();
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    details.push(clean);
+    if (details.length === 3) break;
+  }
+  return details;
+}
 
 function detectOfferType(content: string): string | undefined {
   const lower = content.toLowerCase();
@@ -574,7 +597,11 @@ function buildSteps(
     return steps;
   }
 
-  steps.push(`Click the source link to visit ${hostname} and review the offer.`);
+  if (hasPromoCode) {
+    steps.push("Use the revealed code in the merchant’s discount or promo-code field.");
+    steps.push("Check that the advertised savings appear in your order total before paying.");
+    return steps;
+  }
 
   if (offerType === "Rebate") {
     steps.push("Check the rebate eligibility requirements and purchase window.");
@@ -584,10 +611,6 @@ function buildSteps(
     steps.push("Sign up for the store's loyalty or rewards program if you haven't already.");
     steps.push("Check if the offer requires a minimum purchase or specific item.");
     steps.push("Complete your purchase using your loyalty account to earn the bonus.");
-  } else if (hasPromoCode) {
-    steps.push(`Add your items to the cart and proceed to checkout.`);
-    steps.push("Reveal the promo code on this card, then enter it in the discount field.");
-    steps.push("Verify the discount is applied before completing your purchase.");
   } else if (offerType === "BOGO") {
     steps.push("Add two qualifying items to your cart.");
     steps.push("The discount should apply automatically at checkout — verify before completing.");
@@ -743,6 +766,7 @@ async function extractDealFromResult(
       ? extractedCode
       : undefined;
   const offerType = detectOfferType(content);
+  const offerDetails = extractOfferDetails(content);
 
   // Do not return a business listing or generic article as a savings deal.
   // For coupon, local-deal, and rebate searches, require an actual savings
@@ -834,6 +858,7 @@ async function extractDealFromResult(
     verificationNote: verification.note,
     expirationDate,
     offerType,
+    offerDetails,
   };
 }
 
