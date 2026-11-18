@@ -4,12 +4,14 @@ import { getSupabaseClient } from '@/utils/supabase';
 
 interface MemberHit { id: string; username: string; display_name: string; city: string; state: string; }
 interface Connection extends MemberHit { friendship_id: string; status: string; direction: string; }
+interface SharedDeal { share_id: string; sender_username: string; sender_name: string; deal_snapshot: { businessName?: string; description?: string; destinationUrl?: string; estimatedSavings?: number | null; expirationDate?: string | null; }; shared_at: string; }
 
 export function FriendsPanel({ onClose }: { onClose: () => void }) {
   const client = getSupabaseClient();
   const [username, setUsername] = useState('');
   const [found, setFound] = useState<MemberHit | null>(null);
   const [connections, setConnections] = useState<Connection[]>([]);
+  const [sharedDeals, setSharedDeals] = useState<SharedDeal[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -19,6 +21,9 @@ export function FriendsPanel({ onClose }: { onClose: () => void }) {
     const { data, error: loadError } = await client.rpc('list_toby_connections');
     if (loadError) { setError(loadError.message); return; }
     setConnections((data ?? []) as Connection[]);
+    const { data: shared, error: shareError } = await client.rpc('list_toby_shared_deals');
+    if (shareError) { setError(shareError.message); return; }
+    setSharedDeals((shared ?? []) as SharedDeal[]);
   }, [client]);
 
   useEffect(() => { void refresh(); }, [refresh]);
@@ -94,6 +99,17 @@ export function FriendsPanel({ onClose }: { onClose: () => void }) {
           {incoming.length===0 && outgoing.length===0 && <p className="text-sm text-slate-500">No pending requests.</p>}
           {incoming.map(item=><div key={item.friendship_id} className="flex items-center justify-between gap-2 rounded-lg bg-slate-800 p-3"><div><p className="text-sm text-white">{item.display_name}</p><p className="text-xs text-slate-400">@{item.username} wants to connect</p></div><div className="flex gap-1"><button type="button" disabled={busy} onClick={()=>void respond(item,'accepted')} aria-label="Accept request" className="rounded-lg bg-emerald-500 p-2 text-slate-950"><Check className="h-4 w-4"/></button><button type="button" disabled={busy} onClick={()=>void respond(item,'declined')} aria-label="Decline request" className="rounded-lg bg-slate-700 p-2 text-white"><X className="h-4 w-4"/></button></div></div>)}
           {outgoing.map(item=><p key={item.friendship_id} className="rounded-lg bg-slate-800 p-3 text-sm text-slate-400">Request sent to @{item.username}</p>)}
+        </div>
+        <div className="space-y-2"><h3 className="font-semibold text-white">Deals shared with you ({sharedDeals.length})</h3>
+          {sharedDeals.length===0 && <p className="text-sm text-slate-500">Deals your friends send you will show up here.</p>}
+          {sharedDeals.map(item=><article key={item.share_id} className="space-y-2 rounded-lg bg-slate-800 p-3">
+            <p className="text-xs text-slate-400">From {item.sender_name} (@{item.sender_username})</p>
+            <h4 className="text-sm font-semibold text-white">{item.deal_snapshot.businessName ?? 'Shared deal'}</h4>
+            {item.deal_snapshot.description && <p className="text-xs text-slate-300">{item.deal_snapshot.description}</p>}
+            {typeof item.deal_snapshot.estimatedSavings === 'number' && <p className="text-xs text-emerald-300">Estimated savings: ${item.deal_snapshot.estimatedSavings.toFixed(2)}</p>}
+            {item.deal_snapshot.expirationDate && <p className="text-xs text-slate-400">Offer date: {item.deal_snapshot.expirationDate}</p>}
+            {item.deal_snapshot.destinationUrl && <a href={item.deal_snapshot.destinationUrl} target="_blank" rel="noopener noreferrer" className="inline-block text-xs text-emerald-300 underline">Open deal</a>}
+          </article>)}
         </div>
         <div className="space-y-2"><h3 className="font-semibold text-white">Your friends ({friends.length})</h3>
           {friends.length===0 && <p className="text-sm text-slate-500">Friends you add will appear here.</p>}
