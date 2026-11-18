@@ -3,6 +3,16 @@ import { Users, UserPlus, Check, X, Ban, RefreshCw } from 'lucide-react';
 import { getSupabaseClient } from '@/utils/supabase';
 
 interface MemberHit { id: string; username: string; display_name: string; city: string; state: string; }
+
+function safeExternalUrl(value?: string): string | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.toString() : null;
+  } catch {
+    return null;
+  }
+}
 interface Connection extends MemberHit { friendship_id: string; status: string; direction: string; }
 interface SharedDeal { share_id: string; sender_username: string; sender_name: string; deal_snapshot: { businessName?: string; description?: string; destinationUrl?: string; estimatedSavings?: number | null; expirationDate?: string | null; }; shared_at: string; }
 
@@ -102,14 +112,17 @@ export function FriendsPanel({ onClose }: { onClose: () => void }) {
         </div>
         <div className="space-y-2"><h3 className="font-semibold text-white">Deals shared with you ({sharedDeals.length})</h3>
           {sharedDeals.length===0 && <p className="text-sm text-slate-500">Deals your friends send you will show up here.</p>}
-          {sharedDeals.map(item=><article key={item.share_id} className="space-y-2 rounded-lg bg-slate-800 p-3">
+          {sharedDeals.map(item=>{
+            const destinationUrl = safeExternalUrl(item.deal_snapshot.destinationUrl);
+            return <article key={item.share_id} className="space-y-2 rounded-lg bg-slate-800 p-3">
             <p className="text-xs text-slate-400">From {item.sender_name} (@{item.sender_username})</p>
             <h4 className="text-sm font-semibold text-white">{item.deal_snapshot.businessName ?? 'Shared deal'}</h4>
             {item.deal_snapshot.description && <p className="text-xs text-slate-300">{item.deal_snapshot.description}</p>}
             {typeof item.deal_snapshot.estimatedSavings === 'number' && <p className="text-xs text-emerald-300">Estimated savings: ${item.deal_snapshot.estimatedSavings.toFixed(2)}</p>}
             {item.deal_snapshot.expirationDate && <p className="text-xs text-slate-400">Offer date: {item.deal_snapshot.expirationDate}</p>}
-            {item.deal_snapshot.destinationUrl && <a href={item.deal_snapshot.destinationUrl} target="_blank" rel="noopener noreferrer" className="inline-block text-xs text-emerald-300 underline">Open deal</a>}
-          </article>)}
+            {destinationUrl && <a href={destinationUrl} target="_blank" rel="noopener noreferrer" className="inline-block text-xs text-emerald-300 underline">Open deal</a>}
+          </article>;
+          })}
         </div>
         <div className="space-y-2"><h3 className="font-semibold text-white">Your friends ({friends.length})</h3>
           {friends.length===0 && <p className="text-sm text-slate-500">Friends you add will appear here.</p>}
