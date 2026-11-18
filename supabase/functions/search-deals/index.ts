@@ -220,9 +220,8 @@ function extractMerchant(
 /** Pull concise, actionable restrictions and eligibility details from the source. */
 function extractOfferDetails(content: string): string[] {
   const sentences = content
-    .replace(/\s+/g, " ")
-    .split(/(?<=[.!?])\s+|\n+/)
-    .map((part) => part.trim())
+    .split(/\n+|(?<=[.!?])\s+/)
+    .map((part) => part.replace(/\s+/g, " ").trim())
     .filter((part) => part.length >= 18 && part.length <= 260);
   const evidence = /minimum purchase|minimum order|orders? over|new customers?|first[- ]time|first order|one per customer|limit(?:ed)? to|while supplies last|participating (?:locations|stores)|online only|in[- ]store only|excludes?|not valid|cannot be combined|cannot be used|subscription|required|membership|required|delivery only|pickup only|valid (?:from|through|until)|expires?\b|redeem(?:able)? (?:online|in store)|promo code|coupon code/i;
   const seen = new Set<string>();
