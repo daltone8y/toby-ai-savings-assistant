@@ -1,5 +1,6 @@
 import { FormEvent, ReactNode, useEffect, useMemo, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
+import { Eye, EyeOff } from 'lucide-react';
 import { getSupabaseClient } from '@/utils/supabase';
 
 interface Profile {
@@ -22,6 +23,7 @@ export function TobyAccessGate({ children }: Props) {
   const [mode, setMode] = useState<'signin' | 'signup' | 'forgot' | 'reset'>('signup');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [city, setCity] = useState('');
@@ -178,7 +180,12 @@ export function TobyAccessGate({ children }: Props) {
       <form onSubmit={submitAuth} className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-6 space-y-4">
         <h1 className="text-2xl font-bold text-center">Choose a new password</h1>
         <p className="text-slate-400 text-sm text-center">Enter a new password for your Toby account.</p>
-        <label className="block text-sm text-slate-300">New password<input required minLength={8} type="password" autoComplete="new-password" value={password} onChange={e=>setPassword(e.target.value)} className="mt-1 w-full rounded-lg bg-slate-800 border border-slate-700 p-3 text-white" /></label>
+        <label className="block text-sm text-slate-300">New password
+          <span className="relative mt-1 block">
+            <input required minLength={8} type={showPassword ? 'text' : 'password'} autoComplete="new-password" value={password} onChange={e=>setPassword(e.target.value)} className="w-full rounded-lg bg-slate-800 border border-slate-700 p-3 pr-12 text-white" />
+            <button type="button" onClick={() => setShowPassword(value => !value)} aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword} className="absolute inset-y-0 right-0 flex items-center px-3 text-slate-400 hover:text-white">{showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}</button>
+          </span>
+        </label>
         {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
         {message && <p className="text-sm text-emerald-300">{message}</p>}
         <button disabled={saving} className="w-full rounded-lg bg-emerald-500 disabled:opacity-60 py-3 font-bold text-slate-950">{saving ? 'Saving…' : 'Save new password'}</button>
@@ -198,7 +205,13 @@ export function TobyAccessGate({ children }: Props) {
           <button type="button" onClick={() => {setMode('signin');setError('');setMessage('');}} className={mode === 'signin' ? 'rounded-lg bg-emerald-500 text-slate-950 py-2 font-semibold' : 'rounded-lg bg-slate-800 py-2 text-slate-300'}>Sign in</button>
         </div>}
         <label className="block text-sm text-slate-300">Email<input required type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} className="mt-1 w-full rounded-lg bg-slate-800 border border-slate-700 p-3 text-white" /></label>
-        {mode !== 'forgot' && <label className="block text-sm text-slate-300">Password<input required minLength={8} type="password" autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} value={password} onChange={e=>setPassword(e.target.value)} className="mt-1 w-full rounded-lg bg-slate-800 border border-slate-700 p-3 text-white" /><span className="text-xs text-slate-500">At least 8 characters.</span></label>}
+        {mode !== 'forgot' && <label className="block text-sm text-slate-300">Password
+          <span className="relative mt-1 block">
+            <input required minLength={8} type={showPassword ? 'text' : 'password'} autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} value={password} onChange={e=>setPassword(e.target.value)} className="w-full rounded-lg bg-slate-800 border border-slate-700 p-3 pr-12 text-white" />
+            <button type="button" onClick={() => setShowPassword(value => !value)} aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword} className="absolute inset-y-0 right-0 flex items-center px-3 text-slate-400 hover:text-white">{showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}</button>
+          </span>
+          {mode === 'signup' && <span className="text-xs text-slate-500">At least 8 characters.</span>}
+        </label>}
         {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
         {message && <p className="text-sm text-emerald-300">{message}</p>}
         <button disabled={saving} className="w-full rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 py-3 font-bold text-slate-950">{saving ? 'Please wait…' : mode === 'signup' ? 'Create free account' : mode === 'forgot' ? 'Send reset link' : 'Sign in'}</button>
