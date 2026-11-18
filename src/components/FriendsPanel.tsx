@@ -13,7 +13,7 @@ function safeExternalUrl(value?: string): string | null {
     return null;
   }
 }
-interface Connection extends MemberHit { friendship_id: string; status: string; direction: string; }
+interface Connection extends MemberHit { friendship_id: string; member_id: string; status: string; direction: string; }
 interface SharedDeal { share_id: string; sender_username: string; sender_name: string; deal_snapshot: { businessName?: string; description?: string; destinationUrl?: string; estimatedSavings?: number | null; expirationDate?: string | null; }; shared_at: string; }
 
 export function FriendsPanel({ onClose }: { onClose: () => void }) {
