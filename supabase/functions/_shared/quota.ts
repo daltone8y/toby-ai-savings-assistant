@@ -111,7 +111,7 @@ export interface QuotaView {
   used: number;
   remaining: number;
   periodStart: string;
-  periodEnd: string;
+  periodEnd: string | null;
   canSearch: boolean;
   unlimited: boolean;
 }
