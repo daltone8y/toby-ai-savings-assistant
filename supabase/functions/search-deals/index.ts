@@ -229,7 +229,7 @@ function extractOfferDetails(content: string): string[] {
   const details: string[] = [];
   for (const sentence of sentences) {
     if (!evidence.test(sentence)) continue;
-    const clean = sentence.replace(/^[-*•\\s]+/, "").trim();
+    const clean = sentence.replace(/^[-*•\s]+/, "").trim();
     const key = clean.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
@@ -507,13 +507,13 @@ function assessVerification(
   if (contentLower.includes("deal") || contentLower.includes("offer") || contentLower.includes("discount")) {
     return {
       label: "unverified",
-      note: "Page mentions deals or offers but no specific deal details could be extracted. Check the source link to see if a current offer is available.",
+      note: "Page mentions deals or offers, but Toby could not extract enough detail to confirm a current offer.",
     };
   }
 
   return {
     label: "unverified",
-    note: "No specific deal details found in the source content. This may be a general information page rather than an active offer. Check the link to verify.",
+    note: "Toby could not extract enough detail to confirm an active offer from this source.",
   };
 }
 
@@ -615,9 +615,9 @@ function buildSteps(
     steps.push("Add two qualifying items to your cart.");
     steps.push("The discount should apply automatically at checkout — verify before completing.");
   } else {
-    steps.push("Review the offer details and check if it's still active.");
-    steps.push("Follow the on-site instructions to redeem the deal.");
-    steps.push("Confirm the discount or offer is applied before completing your purchase.");
+    steps.push("Check the offer conditions Toby extracted and confirm the offer is still active.");
+    steps.push("Apply the offer through the merchant’s stated redemption method.");
+    steps.push("Confirm the discount appears in your order total before paying.");
   }
 
   return steps;
@@ -1219,7 +1219,7 @@ Deno.serve(async (req: Request) => {
     } else if (dealsWithSavings.length > 0) {
       summary = `Toby found ${dedupedDeals.length} result${dedupedDeals.length === 1 ? "" : "s"} for "${term}" across ${pillarsWithResults.length} savings categor${pillarsWithResults.length === 1 ? "y" : "ies"}. ${dealsWithSavings.length} include specific savings amounts totaling $${totalSavings.toFixed(2)}${verifiedCount > 0 ? `, and ${verifiedCount} have verified offer details` : ""}. Always verify offers are still active before purchasing.`;
     } else {
-      summary = `Toby found ${dedupedDeals.length} result${dedupedDeals.length === 1 ? "" : "s"} for "${term}" across ${pillarsWithResults.length} savings categor${pillarsWithResults.length === 1 ? "y" : "ies"}. No specific dollar savings amounts were found in the sources — click through to each link to check current pricing and offers. Always verify deals are still active before purchasing.`;
+      summary = `Toby found ${dedupedDeals.length} possible offer${dedupedDeals.length === 1 ? "" : "s"} for "${term}" across ${pillarsWithResults.length} savings categor${pillarsWithResults.length === 1 ? "y" : "ies"}, but could not confirm a specific dollar savings amount from the available page content. Toby will show the details it could extract; offers should be confirmed before purchase.`;
     }
 
     const searchQueries: Record<string, string> = {};
