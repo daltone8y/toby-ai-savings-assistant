@@ -4,6 +4,7 @@ import { SearchBar } from '@/components/SearchBar';
 import { ResultsDashboard } from '@/components/ResultsDashboard';
 import { SettingsPanel } from '@/components/SettingsPanel';
 import { AccountMenu } from '@/components/AccountMenu';
+import { MyDealsPanel } from '@/components/MyDealsPanel';
 import { PaywallModal } from '@/components/PaywallModal';
 import { TobyMascot } from '@/components/TobyMascot';
 import { searchDealsLive, SearchLimitError } from '@/utils/search';
@@ -394,6 +395,8 @@ export default function App() {
 
         {/* Hero / welcome screen */}
         {showHero && (
+          <>
+          <MyDealsPanel onSearch={handleSearch} />
           <div className="flex flex-col items-center text-center pt-8 sm:pt-12 animate-fade-in">
             <TobyMascot size={180} className="mb-6" />
             <h1 className="text-3xl sm:text-4xl font-bold text-white mb-3 max-w-2xl">
@@ -437,6 +440,7 @@ export default function App() {
               </button>
             )}
           </div>
+          </>
         )}
       </main>
 
