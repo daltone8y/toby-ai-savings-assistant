@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { ChevronDown, UserRound, Settings, LogOut, X } from 'lucide-react';
+import { ChevronDown, UserRound, Settings, LogOut, X, Users } from 'lucide-react';
+import { FriendsPanel } from '@/components/FriendsPanel';
 import { getSupabaseClient } from '@/utils/supabase';
 
 interface Profile {
@@ -14,6 +15,7 @@ interface Profile {
   interests?: string[] | null;
   bio?: string | null;
   avatar_url?: string | null;
+  username?: string | null;
 }
 
 const INTEREST_OPTIONS = ['Groceries & food', 'Restaurants & takeout', 'Clothing & shoes', 'Electronics & technology', 'Home & furniture', 'Beauty & personal care', 'Health & fitness', 'Automotive', 'Travel & hotels', 'Entertainment', 'Kids & family', 'Pets', 'Gas & transportation'];
@@ -26,6 +28,7 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
   const client = getSupabaseClient();
   const [open, setOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [friendsOpen, setFriendsOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [profileLoadFailed, setProfileLoadFailed] = useState(false);
@@ -36,6 +39,7 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
   const [state, setState] = useState('');
   const [streetAddress, setStreetAddress] = useState('');
   const [displayName, setDisplayName] = useState('');
+  const [username, setUsername] = useState('');
   const [gender, setGender] = useState('');
   const [ageGroup, setAgeGroup] = useState('');
   const [interests, setInterests] = useState<string[]>([]);
@@ -66,7 +70,7 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
       setEmail(auth.user.email ?? '');
       const { data, error: profileError } = await client
         .from('profiles')
-        .select('first_name,last_name,city,state,street_address,display_name,gender,age_group,interests,bio,avatar_url')
+        .select('first_name,last_name,city,state,street_address,display_name,gender,age_group,interests,bio,avatar_url,username')
         .eq('id', auth.user.id)
         .maybeSingle();
       if (profileError) throw profileError;
@@ -77,6 +81,7 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
       setState(profile?.state ?? '');
       setStreetAddress(profile?.street_address ?? '');
       setDisplayName(profile?.display_name ?? '');
+      setUsername(profile?.username ?? '');
       setGender(profile?.gender ?? '');
       setAgeGroup(profile?.age_group ?? '');
       setInterests(profile?.interests ?? []);
@@ -152,6 +157,7 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
         state: state.trim(),
         street_address: streetAddress.trim() || null,
         display_name: displayName.trim() || null,
+        username: username.trim() ? username.trim().toLowerCase() : null,
         gender: gender || null,
         age_group: ageGroup || null,
         interests,
@@ -199,6 +205,9 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
               <button role="menuitem" type="button" onClick={() => void editProfile()} className="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left text-sm text-slate-200 hover:bg-slate-800">
                 <UserRound className="h-4 w-4 text-emerald-400" /> Update profile
               </button>
+              <button role="menuitem" type="button" onClick={() => { setOpen(false); setFriendsOpen(true); }} className="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left text-sm text-slate-200 hover:bg-slate-800">
+                <Users className="h-4 w-4 text-emerald-400" /> Toby Friends
+              </button>
               <button role="menuitem" type="button" onClick={() => { setOpen(false); onSearchSettings(); }} className="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left text-sm text-slate-200 hover:bg-slate-800">
                 <Settings className="h-4 w-4 text-emerald-400" /> Search preferences
               </button>
@@ -210,6 +219,8 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
           </>
         )}
       </div>
+
+      {friendsOpen && <FriendsPanel onClose={() => setFriendsOpen(false)} />}
 
       {profileOpen && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/85 p-4 backdrop-blur-sm">
@@ -238,6 +249,10 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
                 <div className="space-y-3 rounded-xl border border-slate-700 bg-slate-800/40 p-4">
                   <h3 className="font-semibold text-white">Personal details <span className="text-xs font-normal text-slate-500">optional</span></h3>
                   <label className="block text-sm text-slate-300">Display name<input value={displayName} onChange={e => setDisplayName(e.target.value)} placeholder="Name friends will see later" className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 p-3 text-white" /></label>
+                  <label className="block text-sm text-slate-300">Toby username <span className="text-slate-500">(for friends to find you)</span>
+                    <input value={username} onChange={e => setUsername(e.target.value.replace(/[^a-zA-Z0-9_]/g, '').slice(0,24))} minLength={3} maxLength={24} placeholder="example_user" className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 p-3 text-white" />
+                    <span className="mt-1 block text-xs text-slate-500">3–24 letters, numbers, or underscores. Must be unique.</span>
+                  </label>
                   <div className="grid grid-cols-2 gap-3">
                     <label className="text-sm text-slate-300">Gender
                       <select value={gender} onChange={e => setGender(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 p-3 text-white">
