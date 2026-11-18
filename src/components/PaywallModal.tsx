@@ -23,6 +23,7 @@ export function PaywallModal({ trigger, onClose, onUnlocked, onCheckoutStart }: 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [legacyOpen, setLegacyOpen] = useState(false);
+  const [billingInterval, setBillingInterval] = useState<'month' | 'year'>('year');
 
   useEffect(() => {
     if (!trigger) return;
@@ -33,7 +34,7 @@ export function PaywallModal({ trigger, onClose, onUnlocked, onCheckoutStart }: 
 
   if (!trigger) return null;
 
-  const handleSubscribe = async () => {
+  const handleSubscribe = async (interval: 'month' | 'year') => {
     setBusy(true);
     setError(null);
     try {
@@ -42,7 +43,7 @@ export function PaywallModal({ trigger, onClose, onUnlocked, onCheckoutStart }: 
       const { data: sessionData, error: sessionError } = await client.auth.getSession();
       if (sessionError || !sessionData.session) throw new Error('Please sign in again before subscribing.');
       const { data, error: checkoutError } = await client.functions.invoke('create-checkout-session', {
-        body: {},
+        body: { interval },
         headers: { Authorization: `Bearer ${sessionData.session.access_token}` },
       });
       if (checkoutError) throw checkoutError;
@@ -85,12 +86,25 @@ export function PaywallModal({ trigger, onClose, onUnlocked, onCheckoutStart }: 
         </div>
         <div className="p-6">
           <div className="text-center mb-5">
-            <p className="text-slate-300 text-sm mb-2">Get 50 deal searches every month.</p>
-            <div className="flex items-baseline justify-center gap-1">
-              <span className="text-5xl font-bold text-emerald-400">$4.99</span>
-              <span className="text-slate-500 text-sm">/ month</span>
+            <p className="text-slate-300 text-sm mb-3">Choose the Toby Plus plan that works for you.</p>
+            <div className="grid grid-cols-2 gap-2 mb-4">
+              <button type="button" onClick={() => setBillingInterval('month')} className={`rounded-xl border p-3 text-left ${billingInterval === 'month' ? 'border-emerald-400 bg-emerald-500/10' : 'border-slate-700 bg-slate-900'}`}>
+                <span className="block text-xs text-slate-400">Monthly</span>
+                <span className="block text-2xl font-bold text-white">$7.99</span>
+                <span className="block text-xs text-slate-400">50 searches/month</span>
+              </button>
+              <button type="button" onClick={() => setBillingInterval('year')} className={`rounded-xl border p-3 text-left ${billingInterval === 'year' ? 'border-emerald-400 bg-emerald-500/10' : 'border-slate-700 bg-slate-900'}`}>
+                <span className="block text-xs text-emerald-300">Limited-time offer</span>
+                <span className="block text-2xl font-bold text-white">$59.99</span>
+                <span className="block text-xs text-slate-400">60 searches/month</span>
+              </button>
             </div>
-            <p className="text-xs text-slate-500 mt-2">Cancel anytime. Free accounts include 5 successful searches each month.</p>
+            {billingInterval === 'year' ? (
+              <p className="text-xs text-emerald-300 mt-2">12 months of 60 successful searches — 10 bonus searches each month (120 extra per year). Renews annually at $59.99; the bonus allowance is for the first 12 months only.</p>
+            ) : (
+              <p className="text-xs text-slate-400 mt-2">50 successful searches each calendar month. Billed monthly; cancel anytime.</p>
+            )}
+            <p className="text-xs text-slate-500 mt-2">Toby Free includes 5 successful searches each calendar month.</p>
           </div>
           <ul className="space-y-2.5 mb-6">
             {['50 successful searches per calendar month', 'Search coupons, local deals, rebates and savings strategies', 'Your monthly allowance is tracked on your Toby account'].map(feature => (
@@ -100,8 +114,8 @@ export function PaywallModal({ trigger, onClose, onUnlocked, onCheckoutStart }: 
               </li>
             ))}
           </ul>
-          <button onClick={() => void handleSubscribe()} disabled={busy} className="flex items-center justify-center gap-2 w-full bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-900 font-bold py-3.5 rounded-xl transition-all">
-            {busy ? <LoaderCircle className="w-4 h-4 animate-spin" /> : <>Subscribe — $4.99/month <ExternalLink className="w-4 h-4" /></>}
+          <button onClick={() => void handleSubscribe(billingInterval)} disabled={busy} className="flex items-center justify-center gap-2 w-full bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-900 font-bold py-3.5 rounded-xl transition-all">
+            {busy ? <LoaderCircle className="w-4 h-4 animate-spin" /> : <>{billingInterval === 'year' ? 'Get 60 searches — $59.99/year' : 'Subscribe — $7.99/month'} <ExternalLink className="w-4 h-4" /></>}
           </button>
 
           <div className="mt-5 border-t border-slate-800 pt-4">
