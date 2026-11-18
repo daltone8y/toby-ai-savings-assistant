@@ -8,6 +8,7 @@ const quota = read('../supabase/functions/_shared/quota.ts');
 const search = read('../supabase/functions/search-deals/index.ts');
 const app = read('../src/App.tsx');
 const paywall = read('../src/components/PaywallModal.tsx');
+const cors = read('../supabase/functions/_shared/cors.ts');
 const checkout = read('../supabase/functions/create-checkout-session/index.ts');
 const webhook = read('../supabase/functions/_shared/webhook-handler.ts');
 
@@ -35,6 +36,8 @@ assert.match(search, /five free searches this month/i);
 assert.match(app, /quota\.unlimited \?/);
 assert.match(app, /searches used · Unlimited access/);
 assert.match(paywall, /5 successful searches each month/);
+assert.match(cors, /https:\/\/tobydigsdeals\.com/);
+assert.match(cors, /https:\/\/feature-personalized-member\.toby-ai-savings-assistant\.pages\.dev/);
 
 assert.match(checkout, /form\.set\("mode", "subscription"\)/);
 assert.match(checkout, /alreadyHasPaidAccess/);
