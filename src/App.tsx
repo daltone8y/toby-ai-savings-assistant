@@ -4,6 +4,7 @@ import { SearchBar } from '@/components/SearchBar';
 import { ResultsDashboard } from '@/components/ResultsDashboard';
 import { SettingsPanel } from '@/components/SettingsPanel';
 import { AccountMenu } from '@/components/AccountMenu';
+import { MyDealsPanel } from '@/components/MyDealsPanel';
 import { PaywallModal } from '@/components/PaywallModal';
 import { TobyMascot } from '@/components/TobyMascot';
 import { searchDealsLive, SearchLimitError } from '@/utils/search';
@@ -28,7 +29,7 @@ export default function App() {
   const [pendingTrigger, setPendingTrigger] = useState<PaywallTrigger | null>(null);
   const [unlocked, setUnlocked] = useState(() => hasActivePass());
   const [error, setError] = useState<string | null>(null);
-  const [quota, setQuota] = useState<{ plan: 'free' | 'plus'; limit: number; used: number; remaining: number; periodType?: string } | null>(null);
+  const [quota, setQuota] = useState<{ plan: 'free' | 'plus'; limit: number; used: number; remaining: number; periodType?: string; unlimited?: boolean } | null>(null);
   const refreshQuota = useCallback(async () => {
     const client = getSupabaseClient();
     if (!client) { setQuota(null); return; }
@@ -328,7 +329,7 @@ export default function App() {
         <div className="mb-6">
           <div className="max-w-3xl mx-auto mb-3 flex items-center justify-between gap-3 rounded-xl border border-slate-700/70 bg-slate-900/70 px-4 py-2.5 text-sm" aria-live="polite">
             <span className="text-slate-300 font-medium">Searches remaining</span>
-            {quota ? <span className={quota.remaining === 0 ? 'font-semibold text-amber-300' : 'font-semibold text-emerald-300'}>{quota.remaining} of {quota.limit} {quota.plan === 'plus' ? 'monthly' : 'free'} searches remaining</span> : <span className="text-slate-500">Checking…</span>}
+            {quota ? quota.unlimited ? <span className="font-semibold text-emerald-300">{quota.used} searches used · Unlimited access</span> : <span className={quota.remaining === 0 ? 'font-semibold text-amber-300' : 'font-semibold text-emerald-300'}>{quota.remaining} of {quota.limit} searches remaining this month</span> : <span className="text-slate-500">Checking…</span>}
           </div>
           <SearchBar onSearch={handleSearch} isLoading={isLoading} initialValue={result?.query ?? sharedQuery} />
         </div>
@@ -394,6 +395,8 @@ export default function App() {
 
         {/* Hero / welcome screen */}
         {showHero && (
+          <>
+          <MyDealsPanel onSearch={handleSearch} />
           <div className="flex flex-col items-center text-center pt-8 sm:pt-12 animate-fade-in">
             <TobyMascot size={180} className="mb-6" />
             <h1 className="text-3xl sm:text-4xl font-bold text-white mb-3 max-w-2xl">
@@ -437,6 +440,7 @@ export default function App() {
               </button>
             )}
           </div>
+          </>
         )}
       </main>
 

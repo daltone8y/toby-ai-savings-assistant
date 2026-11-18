@@ -90,7 +90,7 @@ export function PaywallModal({ trigger, onClose, onUnlocked, onCheckoutStart }: 
               <span className="text-5xl font-bold text-emerald-400">$4.99</span>
               <span className="text-slate-500 text-sm">/ month</span>
             </div>
-            <p className="text-xs text-slate-500 mt-2">Cancel anytime. Free accounts include 5 successful searches total — once per account.</p>
+            <p className="text-xs text-slate-500 mt-2">Cancel anytime. Free accounts include 5 successful searches each month.</p>
           </div>
           <ul className="space-y-2.5 mb-6">
             {['50 successful searches per calendar month', 'Search coupons, local deals, rebates and savings strategies', 'Your monthly allowance is tracked on your Toby account'].map(feature => (

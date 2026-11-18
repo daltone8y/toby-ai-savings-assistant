@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { ChevronDown, UserRound, Settings, LogOut, X } from 'lucide-react';
+import { ChevronDown, UserRound, Settings, LogOut, X, Users } from 'lucide-react';
+import { FriendsPanel } from '@/components/FriendsPanel';
 import { getSupabaseClient } from '@/utils/supabase';
 
 interface Profile {
@@ -8,7 +9,16 @@ interface Profile {
   city: string;
   state: string;
   street_address: string | null;
+  display_name?: string | null;
+  gender?: string | null;
+  age_group?: string | null;
+  interests?: string[] | null;
+  bio?: string | null;
+  avatar_url?: string | null;
+  username?: string | null;
 }
+
+const INTEREST_OPTIONS = ['Groceries & food', 'Restaurants & takeout', 'Clothing & shoes', 'Electronics & technology', 'Home & furniture', 'Beauty & personal care', 'Health & fitness', 'Automotive', 'Travel & hotels', 'Entertainment', 'Kids & family', 'Pets', 'Gas & transportation'];
 
 interface AccountMenuProps {
   onSearchSettings: () => void;
@@ -18,6 +28,7 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
   const client = getSupabaseClient();
   const [open, setOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [friendsOpen, setFriendsOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [profileLoadFailed, setProfileLoadFailed] = useState(false);
@@ -27,6 +38,14 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
   const [city, setCity] = useState('');
   const [state, setState] = useState('');
   const [streetAddress, setStreetAddress] = useState('');
+  const [displayName, setDisplayName] = useState('');
+  const [username, setUsername] = useState('');
+  const [gender, setGender] = useState('');
+  const [ageGroup, setAgeGroup] = useState('');
+  const [interests, setInterests] = useState<string[]>([]);
+  const [bio, setBio] = useState('');
+  const [avatarPreview, setAvatarPreview] = useState('');
+  const [photoUploading, setPhotoUploading] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
@@ -50,7 +69,7 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
       setEmail(auth.user.email ?? '');
       const { data, error: profileError } = await client
         .from('profiles')
-        .select('first_name,last_name,city,state,street_address')
+        .select('first_name,last_name,city,state,street_address,display_name,gender,age_group,interests,bio,avatar_url,username')
         .eq('id', auth.user.id)
         .maybeSingle();
       if (profileError) throw profileError;
@@ -60,12 +79,56 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
       setCity(profile?.city ?? '');
       setState(profile?.state ?? '');
       setStreetAddress(profile?.street_address ?? '');
+      setDisplayName(profile?.display_name ?? '');
+      setUsername(profile?.username ?? '');
+      setGender(profile?.gender ?? '');
+      setAgeGroup(profile?.age_group ?? '');
+      setInterests(profile?.interests ?? []);
+      setBio(profile?.bio ?? '');
+      if (profile?.avatar_url) {
+        const { data: photo } = await client.storage.from('toby-profile-photos').createSignedUrl(profile.avatar_url, 3600);
+        setAvatarPreview(photo?.signedUrl ?? '');
+      } else setAvatarPreview('');
       setProfileLoadFailed(false);
     } catch (err) {
       setProfileLoadFailed(true);
       setError(err instanceof Error ? err.message : 'Could not load your profile.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const uploadProfilePhoto = async (file?: File) => {
+    if (!client || !file) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      setError('Choose a JPG, PNG, or WebP image.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setError('Your photo must be 5 MB or smaller.');
+      return;
+    }
+    setPhotoUploading(true);
+    setError('');
+    try {
+      const { data: auth } = await client.auth.getUser();
+      if (!auth.user) throw new Error('Please sign in again to upload a photo.');
+      const extension = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
+      const path = `${auth.user.id}/${crypto.randomUUID()}.${extension}`;
+      const { error: uploadError } = await client.storage.from('toby-profile-photos').upload(path, file, { contentType: file.type, upsert: false });
+      if (uploadError) throw uploadError;
+      const { error: saveError } = await client.from('profiles').update({ avatar_url: path, updated_at: new Date().toISOString() }).eq('id', auth.user.id);
+      if (saveError) {
+        await client.storage.from('toby-profile-photos').remove([path]);
+        throw saveError;
+      }
+      const { data: photo } = await client.storage.from('toby-profile-photos').createSignedUrl(path, 3600);
+      setAvatarPreview(photo?.signedUrl ?? '');
+      setMessage('Profile photo updated.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not upload your photo.');
+    } finally {
+      setPhotoUploading(false);
     }
   };
 
@@ -90,6 +153,12 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
         city: city.trim(),
         state: state.trim(),
         street_address: streetAddress.trim() || null,
+        display_name: displayName.trim() || null,
+        username: username.trim() ? username.trim().toLowerCase() : null,
+        gender: gender || null,
+        age_group: ageGroup || null,
+        interests,
+        bio: bio.trim() || null,
         updated_at: new Date().toISOString(),
       };
       if (!values.first_name || !values.last_name || !values.city || !values.state) {
@@ -133,6 +202,9 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
               <button role="menuitem" type="button" onClick={() => void editProfile()} className="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left text-sm text-slate-200 hover:bg-slate-800">
                 <UserRound className="h-4 w-4 text-emerald-400" /> Update profile
               </button>
+              <button role="menuitem" type="button" onClick={() => { setOpen(false); setFriendsOpen(true); }} className="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left text-sm text-slate-200 hover:bg-slate-800">
+                <Users className="h-4 w-4 text-emerald-400" /> Toby Friends
+              </button>
               <button role="menuitem" type="button" onClick={() => { setOpen(false); onSearchSettings(); }} className="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left text-sm text-slate-200 hover:bg-slate-800">
                 <Settings className="h-4 w-4 text-emerald-400" /> Search preferences
               </button>
@@ -144,6 +216,8 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
           </>
         )}
       </div>
+
+      {friendsOpen && <FriendsPanel onClose={() => setFriendsOpen(false)} />}
 
       {profileOpen && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/85 p-4 backdrop-blur-sm">
@@ -169,6 +243,49 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
                 <label className="block text-sm text-slate-300">Street address <span className="text-slate-500">(optional)</span>
                   <input value={streetAddress} onChange={e => setStreetAddress(e.target.value)} autoComplete="street-address" className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 p-3 text-white" />
                 </label>
+                <div className="space-y-3 rounded-xl border border-slate-700 bg-slate-800/40 p-4">
+                  <h3 className="font-semibold text-white">Personal details <span className="text-xs font-normal text-slate-500">optional</span></h3>
+                  <label className="block text-sm text-slate-300">Display name<input value={displayName} onChange={e => setDisplayName(e.target.value)} placeholder="Name friends will see later" className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 p-3 text-white" /></label>
+                  <label className="block text-sm text-slate-300">Toby username <span className="text-slate-500">(for friends to find you)</span>
+                    <input value={username} onChange={e => setUsername(e.target.value.replace(/[^a-zA-Z0-9_]/g, '').slice(0,24))} minLength={3} maxLength={24} placeholder="example_user" className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 p-3 text-white" />
+                    <span className="mt-1 block text-xs text-slate-500">3–24 letters, numbers, or underscores. Must be unique.</span>
+                  </label>
+                  <div className="grid grid-cols-2 gap-3">
+                    <label className="text-sm text-slate-300">Gender
+                      <select value={gender} onChange={e => setGender(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 p-3 text-white">
+                        <option value="">Not specified</option><option value="male">Male</option><option value="female">Female</option><option value="prefer_not_to_say">Prefer not to say</option>
+                      </select>
+                    </label>
+                    <label className="text-sm text-slate-300">Age group
+                      <select value={ageGroup} onChange={e => setAgeGroup(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 p-3 text-white">
+                        <option value="">Not specified</option><option value="under_18">Under 18</option><option value="18_24">18–24</option><option value="25_34">25–34</option><option value="35_44">35–44</option><option value="45_54">45–54</option><option value="55_64">55–64</option><option value="65_plus">65+</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div className="space-y-2">
+                    <span className="block text-sm text-slate-300">Profile picture</span>
+                    <div className="flex items-center gap-3">
+                      {avatarPreview ? <img src={avatarPreview} alt="Your profile" className="h-16 w-16 rounded-full object-cover border border-slate-600" /> : <div className="h-16 w-16 rounded-full bg-slate-700 flex items-center justify-center text-slate-400"><UserRound className="h-7 w-7" /></div>}
+                      <label className="cursor-pointer rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-200 hover:border-emerald-500/50">
+                        {photoUploading ? 'Uploading…' : 'Choose photo'}
+                        <input type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" disabled={photoUploading} onChange={e => { const file = e.target.files?.[0]; void uploadProfilePhoto(file); e.currentTarget.value = ''; }} />
+                      </label>
+                    </div>
+                    <p className="text-xs text-slate-500">JPG, PNG, or WebP · max 5 MB. Only you can access this photo for now.</p>
+                  </div>
+                  <label className="block text-sm text-slate-300">Short bio<textarea value={bio} onChange={e => setBio(e.target.value)} maxLength={240} rows={2} placeholder="A little about you…" className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 p-3 text-white" /></label>
+                </div>
+                <div className="space-y-3 rounded-xl border border-slate-700 bg-slate-800/40 p-4">
+                  <div><h3 className="font-semibold text-white">What deals interest you?</h3><p className="text-xs text-slate-500">Choose any categories. Toby can use these to personalize your deal suggestions.</p></div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {INTEREST_OPTIONS.map(option => (
+                      <label key={option} className="flex items-center gap-2 rounded-lg bg-slate-800 p-2 text-xs text-slate-200">
+                        <input type="checkbox" checked={interests.includes(option)} onChange={e => setInterests(current => e.target.checked ? [...current, option] : current.filter(item => item !== option))} className="accent-emerald-500" />
+                        {option}
+                      </label>
+                    ))}
+                  </div>
+                </div>
                 {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
                 {message && <p role="status" className="text-sm text-emerald-300">{message}</p>}
                 <button disabled={saving || profileLoadFailed || loading} className="w-full rounded-lg bg-emerald-500 py-3 font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-60">{saving ? 'Saving…' : 'Save profile'}</button>

@@ -41,6 +41,8 @@ export interface Deal {
   verificationNote: string;
   expirationDate?: string;
   offerType?: string;
+  /** Eligibility, restrictions, and redemption conditions extracted from the source. */
+  offerDetails?: string[];
 }
 
 export interface SearchResult {
