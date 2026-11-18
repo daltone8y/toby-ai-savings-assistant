@@ -9,7 +9,15 @@ interface Profile {
   city: string;
   state: string;
   street_address: string | null;
+  display_name?: string | null;
+  gender?: string | null;
+  age_group?: string | null;
+  interests?: string[] | null;
+  bio?: string | null;
+  avatar_url?: string | null;
 }
+
+const INTEREST_OPTIONS = ['Groceries & food', 'Restaurants & takeout', 'Clothing & shoes', 'Electronics & technology', 'Home & furniture', 'Beauty & personal care', 'Health & fitness', 'Automotive', 'Travel & hotels', 'Entertainment', 'Kids & family', 'Pets', 'Gas & transportation'];
 
 interface Props { children: ReactNode; }
 
@@ -29,6 +37,11 @@ export function TobyAccessGate({ children }: Props) {
   const [city, setCity] = useState('');
   const [state, setState] = useState('');
   const [streetAddress, setStreetAddress] = useState('');
+  const [displayName, setDisplayName] = useState('');
+  const [gender, setGender] = useState('');
+  const [ageGroup, setAgeGroup] = useState('');
+  const [interests, setInterests] = useState<string[]>([]);
+  const [bio, setBio] = useState('');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
@@ -41,7 +54,7 @@ export function TobyAccessGate({ children }: Props) {
       const requestId = ++profileRequest;
       const { data, error: profileError } = await client
         .from('profiles')
-        .select('first_name,last_name,city,state,street_address')
+        .select('first_name,last_name,city,state,street_address,display_name,gender,age_group,interests,bio,avatar_url')
         .eq('id', userId)
         .maybeSingle();
       if (!alive || activeUserId !== userId || requestId !== profileRequest) return;
@@ -60,6 +73,11 @@ export function TobyAccessGate({ children }: Props) {
         setCity(saved.city || '');
         setState(saved.state || '');
         setStreetAddress(saved.street_address || '');
+        setDisplayName(saved.display_name || '');
+        setGender(saved.gender || '');
+        setAgeGroup(saved.age_group || '');
+        setInterests(saved.interests || []);
+        setBio(saved.bio || '');
       }
       setChecking(false);
     };
@@ -154,6 +172,11 @@ export function TobyAccessGate({ children }: Props) {
         city: city.trim(),
         state: state.trim(),
         street_address: streetAddress.trim() || null,
+        display_name: displayName.trim() || null,
+        gender: gender || null,
+        age_group: ageGroup || null,
+        interests,
+        bio: bio.trim() || null,
         updated_at: new Date().toISOString(),
       };
       if (!values.first_name || !values.last_name || !values.city || !values.state) {
@@ -186,6 +209,22 @@ export function TobyAccessGate({ children }: Props) {
             <button type="button" onClick={() => setShowPassword(value => !value)} aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword} className="absolute inset-y-0 right-0 flex items-center px-3 text-slate-400 hover:text-white">{showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}</button>
           </span>
         </label>
+        <div className="space-y-3 rounded-xl border border-slate-700 bg-slate-800/40 p-4">
+          <h2 className="font-semibold text-white">Make Toby more personal <span className="text-xs font-normal text-slate-500">optional</span></h2>
+          <label className="block text-sm text-slate-300">Display name<input value={displayName} onChange={e=>setDisplayName(e.target.value)} placeholder="What should we call you?" className="mt-1 w-full rounded-lg bg-slate-800 border border-slate-700 p-3 text-white" /></label>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="text-sm text-slate-300">Gender<select value={gender} onChange={e=>setGender(e.target.value)} className="mt-1 w-full rounded-lg bg-slate-800 border border-slate-700 p-3 text-white"><option value="">Not specified</option><option value="male">Male</option><option value="female">Female</option><option value="prefer_not_to_say">Prefer not to say</option></select></label>
+            <label className="text-sm text-slate-300">Age group<select value={ageGroup} onChange={e=>setAgeGroup(e.target.value)} className="mt-1 w-full rounded-lg bg-slate-800 border border-slate-700 p-3 text-white"><option value="">Not specified</option><option value="under_18">Under 18</option><option value="18_24">18–24</option><option value="25_34">25–34</option><option value="35_44">35–44</option><option value="45_54">45–54</option><option value="55_64">55–64</option><option value="65_plus">65+</option></select></label>
+          </div>
+          <label className="block text-sm text-slate-300">Short bio<textarea value={bio} onChange={e=>setBio(e.target.value)} maxLength={240} rows={2} placeholder="A little about you…" className="mt-1 w-full rounded-lg bg-slate-800 border border-slate-700 p-3 text-white" /></label>
+        </div>
+        <div className="space-y-3 rounded-xl border border-slate-700 bg-slate-800/40 p-4">
+          <div><h2 className="font-semibold text-white">What deals interest you?</h2><p className="text-xs text-slate-500">Choose as many as you like. You can change these later.</p></div>
+          <div className="grid grid-cols-2 gap-2">
+            {INTEREST_OPTIONS.map(option => <label key={option} className="flex items-center gap-2 rounded-lg bg-slate-800 p-2 text-xs text-slate-200"><input type="checkbox" checked={interests.includes(option)} onChange={e=>setInterests(current=>e.target.checked?[...current,option]:current.filter(item=>item!==option))} className="accent-emerald-500" />{option}</label>)}
+          </div>
+          <p className="text-xs text-slate-500">All personal details and interests are optional. You can skip this section.</p>
+        </div>
         {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
         {message && <p className="text-sm text-emerald-300">{message}</p>}
         <button disabled={saving} className="w-full rounded-lg bg-emerald-500 disabled:opacity-60 py-3 font-bold text-slate-950">{saving ? 'Saving…' : 'Save new password'}</button>
