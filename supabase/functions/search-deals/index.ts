@@ -888,11 +888,15 @@ async function searchPillar(
     body: JSON.stringify({
       api_key: tavilyKey,
       query: searchQuery,
-      search_depth: "advanced",
-      max_results: 5,
-      // Ask Tavily to retrieve the actual page text, not only its search snippet.
-      // This lets Toby extract offer terms and codes from readable source pages.
-      include_raw_content: "markdown",
+      // Spend the deeper retrieval budget where exact deal terms matter most.
+      // Coupon/code and local-offer searches get page text; broader advice and
+      // rebate discovery stay lightweight to keep shared API costs controlled.
+      search_depth: pillarConfig.pillar === "A" ? "advanced" : "basic",
+      max_results: pillarConfig.pillar === "A" || pillarConfig.pillar === "B" ? 5 : 3,
+      include_raw_content:
+        pillarConfig.pillar === "A" || pillarConfig.pillar === "B"
+          ? "markdown"
+          : false,
       include_answer: true,
     }),
   });
