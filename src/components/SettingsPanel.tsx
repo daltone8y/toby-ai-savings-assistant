@@ -3,6 +3,13 @@ import { MapPin, Store, Mail, X, Plus, Trash2, Settings as SettingsIcon } from '
 import type { UserSettings } from '@/types';
 import { saveSettings } from '@/utils/storage';
 
+const STORE_SUGGESTIONS = [
+  'Walmart', 'Target', 'Amazon', 'Costco', 'Sam\'s Club', 'Aldi', 'Publix', 'Kroger',
+  'Winn-Dixie', 'Whole Foods Market', 'Trader Joe\'s', 'CVS', 'Walgreens', 'Home Depot',
+  'Lowe\'s', 'Best Buy', 'Kohl\'s', 'Macy\'s', 'Old Navy', 'Nike', 'Pizza Hut',
+  'Domino\'s', 'Papa Johns', 'McDonald\'s', 'Taco Bell', 'Chick-fil-A', 'DoorDash', 'Uber Eats',
+];
+
 interface SettingsPanelProps {
   open: boolean;
   settings: UserSettings;
@@ -15,6 +22,7 @@ export function SettingsPanel({ open, onClose, onSaved, settings }: SettingsPane
   const [storeInput, setStoreInput] = useState('');
   const [favoriteStores, setFavoriteStores] = useState<string[]>([]);
   const [email, setEmail] = useState('');
+  const [activeSuggestion, setActiveSuggestion] = useState(-1);
 
   useEffect(() => {
     if (open) {
@@ -30,7 +38,23 @@ export function SettingsPanel({ open, onClose, onSaved, settings }: SettingsPane
     if (trimmed && !favoriteStores.includes(trimmed)) {
       setFavoriteStores([...favoriteStores, trimmed]);
       setStoreInput('');
+      setActiveSuggestion(-1);
     }
+  };
+
+  const storeSuggestions = storeInput.trim().length > 0
+    ? STORE_SUGGESTIONS.filter((store) =>
+        store.toLowerCase().includes(storeInput.trim().toLowerCase()) &&
+        !favoriteStores.some((saved) => saved.toLowerCase() === store.toLowerCase()),
+      ).slice(0, 6)
+    : [];
+
+  const selectStore = (store: string) => {
+    if (!favoriteStores.some((saved) => saved.toLowerCase() === store.toLowerCase())) {
+      setFavoriteStores((current) => [...current, store]);
+    }
+    setStoreInput('');
+    setActiveSuggestion(-1);
   };
 
   const removeStore = (store: string) => {
@@ -82,19 +106,51 @@ export function SettingsPanel({ open, onClose, onSaved, settings }: SettingsPane
               <Store className="w-4 h-4 text-emerald-400" /> Favorite Local Stores
             </label>
             <div className="flex gap-2">
-              <input
-                type="text"
-                value={storeInput}
-                onChange={(e) => setStoreInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    addStore();
-                  }
-                }}
-                placeholder="Add a store name..."
-                className="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-4 py-2.5 text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-500 transition-colors"
-              />
+              <div className="relative min-w-0 flex-1">
+                <input
+                  type="text"
+                  role="combobox"
+                  aria-autocomplete="list"
+                  aria-expanded={storeSuggestions.length > 0}
+                  aria-controls="favorite-store-suggestions"
+                  value={storeInput}
+                  onChange={(e) => { setStoreInput(e.target.value); setActiveSuggestion(-1); }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'ArrowDown' && storeSuggestions.length) {
+                      e.preventDefault();
+                      setActiveSuggestion((current) => Math.min(current + 1, storeSuggestions.length - 1));
+                    } else if (e.key === 'ArrowUp' && storeSuggestions.length) {
+                      e.preventDefault();
+                      setActiveSuggestion((current) => Math.max(current - 1, 0));
+                    } else if (e.key === 'Enter') {
+                      e.preventDefault();
+                      if (activeSuggestion >= 0 && storeSuggestions[activeSuggestion]) selectStore(storeSuggestions[activeSuggestion]);
+                      else addStore();
+                    } else if (e.key === 'Escape') {
+                      setActiveSuggestion(-1);
+                    }
+                  }}
+                  placeholder="Start typing a store..."
+                  className="w-full bg-slate-800 border border-slate-700 rounded-lg px-4 py-2.5 text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-500 transition-colors"
+                />
+                {storeSuggestions.length > 0 && (
+                  <div id="favorite-store-suggestions" role="listbox" className="absolute left-0 right-0 top-full z-20 mt-1 overflow-hidden rounded-lg border border-slate-700 bg-slate-800 shadow-xl">
+                    {storeSuggestions.map((store, index) => (
+                      <button
+                        key={store}
+                        type="button"
+                        role="option"
+                        aria-selected={activeSuggestion === index}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => selectStore(store)}
+                        className={`block w-full px-4 py-2.5 text-left text-sm text-slate-200 hover:bg-slate-700 ${activeSuggestion === index ? 'bg-slate-700' : ''}`}
+                      >
+                        {store}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
               <button
                 onClick={addStore}
                 className="bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-400 rounded-lg px-3 transition-colors"
