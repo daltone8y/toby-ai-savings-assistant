@@ -209,22 +209,6 @@ export function TobyAccessGate({ children }: Props) {
             <button type="button" onClick={() => setShowPassword(value => !value)} aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword} className="absolute inset-y-0 right-0 flex items-center px-3 text-slate-400 hover:text-white">{showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}</button>
           </span>
         </label>
-        <div className="space-y-3 rounded-xl border border-slate-700 bg-slate-800/40 p-4">
-          <h2 className="font-semibold text-white">Make Toby more personal <span className="text-xs font-normal text-slate-500">optional</span></h2>
-          <label className="block text-sm text-slate-300">Display name<input value={displayName} onChange={e=>setDisplayName(e.target.value)} placeholder="What should we call you?" className="mt-1 w-full rounded-lg bg-slate-800 border border-slate-700 p-3 text-white" /></label>
-          <div className="grid grid-cols-2 gap-3">
-            <label className="text-sm text-slate-300">Gender<select value={gender} onChange={e=>setGender(e.target.value)} className="mt-1 w-full rounded-lg bg-slate-800 border border-slate-700 p-3 text-white"><option value="">Not specified</option><option value="male">Male</option><option value="female">Female</option><option value="prefer_not_to_say">Prefer not to say</option></select></label>
-            <label className="text-sm text-slate-300">Age group<select value={ageGroup} onChange={e=>setAgeGroup(e.target.value)} className="mt-1 w-full rounded-lg bg-slate-800 border border-slate-700 p-3 text-white"><option value="">Not specified</option><option value="under_18">Under 18</option><option value="18_24">18–24</option><option value="25_34">25–34</option><option value="35_44">35–44</option><option value="45_54">45–54</option><option value="55_64">55–64</option><option value="65_plus">65+</option></select></label>
-          </div>
-          <label className="block text-sm text-slate-300">Short bio<textarea value={bio} onChange={e=>setBio(e.target.value)} maxLength={240} rows={2} placeholder="A little about you…" className="mt-1 w-full rounded-lg bg-slate-800 border border-slate-700 p-3 text-white" /></label>
-        </div>
-        <div className="space-y-3 rounded-xl border border-slate-700 bg-slate-800/40 p-4">
-          <div><h2 className="font-semibold text-white">What deals interest you?</h2><p className="text-xs text-slate-500">Choose as many as you like. You can change these later.</p></div>
-          <div className="grid grid-cols-2 gap-2">
-            {INTEREST_OPTIONS.map(option => <label key={option} className="flex items-center gap-2 rounded-lg bg-slate-800 p-2 text-xs text-slate-200"><input type="checkbox" checked={interests.includes(option)} onChange={e=>setInterests(current=>e.target.checked?[...current,option]:current.filter(item=>item!==option))} className="accent-emerald-500" />{option}</label>)}
-          </div>
-          <p className="text-xs text-slate-500">All personal details and interests are optional. You can skip this section.</p>
-        </div>
         {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
         {message && <p className="text-sm text-emerald-300">{message}</p>}
         <button disabled={saving} className="w-full rounded-lg bg-emerald-500 disabled:opacity-60 py-3 font-bold text-slate-950">{saving ? 'Saving…' : 'Save new password'}</button>
@@ -275,6 +259,22 @@ export function TobyAccessGate({ children }: Props) {
           <label className="text-sm text-slate-300">State<input required value={state} onChange={e=>setState(e.target.value)} autoComplete="address-level1" placeholder="e.g. FL" className="mt-1 w-full rounded-lg bg-slate-800 border border-slate-700 p-3 text-white" /></label>
         </div>
         <label className="block text-sm text-slate-300">Street address <span className="text-slate-500">(optional)</span><input value={streetAddress} onChange={e=>setStreetAddress(e.target.value)} autoComplete="street-address" className="mt-1 w-full rounded-lg bg-slate-800 border border-slate-700 p-3 text-white" /></label>
+        <div className="space-y-3 rounded-xl border border-slate-700 bg-slate-800/40 p-4">
+          <h2 className="font-semibold text-white">Make Toby more personal <span className="text-xs font-normal text-slate-500">optional</span></h2>
+          <label className="block text-sm text-slate-300">Display name<input value={displayName} onChange={e=>setDisplayName(e.target.value)} placeholder="What should we call you?" className="mt-1 w-full rounded-lg bg-slate-800 border border-slate-700 p-3 text-white" /></label>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="text-sm text-slate-300">Gender<select value={gender} onChange={e=>setGender(e.target.value)} className="mt-1 w-full rounded-lg bg-slate-800 border border-slate-700 p-3 text-white"><option value="">Not specified</option><option value="male">Male</option><option value="female">Female</option><option value="prefer_not_to_say">Prefer not to say</option></select></label>
+            <label className="text-sm text-slate-300">Age group<select value={ageGroup} onChange={e=>setAgeGroup(e.target.value)} className="mt-1 w-full rounded-lg bg-slate-800 border border-slate-700 p-3 text-white"><option value="">Not specified</option><option value="under_18">Under 18</option><option value="18_24">18–24</option><option value="25_34">25–34</option><option value="35_44">35–44</option><option value="45_54">45–54</option><option value="55_64">55–64</option><option value="65_plus">65+</option></select></label>
+          </div>
+          <label className="block text-sm text-slate-300">Short bio<textarea value={bio} onChange={e=>setBio(e.target.value)} maxLength={240} rows={2} placeholder="A little about you…" className="mt-1 w-full rounded-lg bg-slate-800 border border-slate-700 p-3 text-white" /></label>
+        </div>
+        <div className="space-y-3 rounded-xl border border-slate-700 bg-slate-800/40 p-4">
+          <div><h2 className="font-semibold text-white">What deals interest you?</h2><p className="text-xs text-slate-500">Choose as many as you like. You can change these later.</p></div>
+          <div className="grid grid-cols-2 gap-2">
+            {INTEREST_OPTIONS.map(option => <label key={option} className="flex items-center gap-2 rounded-lg bg-slate-800 p-2 text-xs text-slate-200"><input type="checkbox" checked={interests.includes(option)} onChange={e=>setInterests(current=>e.target.checked?[...current,option]:current.filter(item=>item!==option))} className="accent-emerald-500" />{option}</label>)}
+          </div>
+          <p className="text-xs text-slate-500">All personal details and interests are optional. You can skip this section.</p>
+        </div>
         {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
         {message && <p className="text-sm text-emerald-300">{message}</p>}
         <button disabled={saving} className="w-full rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 py-3 font-bold text-slate-950">{saving ? 'Saving…' : 'Save profile and continue'}</button>
