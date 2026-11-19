@@ -1122,7 +1122,9 @@ Deno.serve(async (req: Request) => {
         {
           error: quota
             ? quota.plan === "free"
-              ? "You've used all five free searches this month. Your allowance resets next month. Subscribe to Toby Plus for 50 searches each month."
+              ? quota.periodType === "trial"
+                ? "Your 7-day trial has ended or all 10 trial searches have been used. No charge has been made. Subscribe to Toby Plus for $7.99/month and 50 searches each month."
+                : "You've used all five free searches this month. Your allowance resets next month. Subscribe to Toby Plus for 50 searches each month."
               : `You've used all ${quota.limit} searches your plan includes this month.`
             : "You've used all your searches for this allowance.",
           code: "search_limit_reached",
