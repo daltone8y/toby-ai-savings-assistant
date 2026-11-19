@@ -74,6 +74,9 @@ const appSource = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8
 const modalSource = readFileSync(new URL('../src/components/PaywallModal.tsx', import.meta.url), 'utf8');
 const accessSource = readFileSync(new URL('../src/components/TobyAccessGate.tsx', import.meta.url), 'utf8');
 const searchSource = readFileSync(new URL('../supabase/functions/search-deals/index.ts', import.meta.url), 'utf8');
+const quotaSource = readFileSync(new URL('../supabase/functions/_shared/quota.ts', import.meta.url), 'utf8');
+const accountSource = readFileSync(new URL('../src/components/AccountMenu.tsx', import.meta.url), 'utf8');
+const myDealsSource = readFileSync(new URL('../src/components/MyDealsPanel.tsx', import.meta.url), 'utf8');
 const stripeSetupSource = readFileSync(new URL('../scripts/setup-stripe-plans.ts', import.meta.url), 'utf8');
 const corsSource = readFileSync(new URL('../supabase/functions/_shared/cors.ts', import.meta.url), 'utf8');
 
@@ -89,6 +92,17 @@ assert.ok(accessSource.includes('7 days and up to 10 searches'), 'new accounts m
 assert.ok(accessSource.includes('No card required'), 'the trial must not require payment details');
 assert.ok(accessSource.includes('No automatic charge'), 'the trial must not auto-convert to paid');
 assert.ok(searchSource.includes('reservation.quota.used <= reservation.quota.limit'), 'free promo eligibility must use the actual allowance, including all 10 trial searches');
+const limitNoticeStart = searchSource.indexOf('const limitNotice =');
+const limitNoticeEnd = searchSource.indexOf('return jsonResponse(', limitNoticeStart);
+const limitNoticeSource = searchSource.slice(limitNoticeStart, limitNoticeEnd);
+assert.ok(limitNoticeSource.includes('quota.periodType === "trial"'), 'the last trial search must not promise a monthly reset');
+assert.ok(limitNoticeSource.includes('No charge has been made'), 'trial exhaustion must remain no-card and no-auto-charge');
+assert.ok(quotaSource.includes('p_period_start: periodStart'), 'failed searches must refund the period that was reserved');
+assert.ok(searchSource.includes('reservation.quota.periodStart'), 'the search reservation period must be passed to the refund RPC');
+assert.ok(accountSource.includes('previousPath.startsWith'), 'profile photo cleanup must be restricted to the signed-in user folder');
+assert.ok(accountSource.includes("storage.from('toby-profile-photos').remove([previousPath])"), 'replaced profile photos must be removed from private storage');
+assert.ok(accountSource.includes("window.dispatchEvent(new Event('toby:profile-updated'))"), 'saving profile interests must notify the personalized deals panel');
+assert.ok(myDealsSource.includes("window.addEventListener('toby:profile-updated'"), 'personalized deals must refresh after profile saves');
 
 // Optional profile data must never carry over to another account or an empty profile.
 const authSwitchStart = accessSource.indexOf('if (nextUserId !== activeUserId)');
