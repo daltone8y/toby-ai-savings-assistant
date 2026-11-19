@@ -34,7 +34,7 @@ export function PaywallModal({ trigger, onClose, onUnlocked, onCheckoutStart, qu
 
   if (!trigger) return null;
 
-  const isTrial = quota?.plan === 'free' && quota.periodType === 'trial';
+  const isTrial = quota?.plan === 'free' && quota?.periodType === 'trial';
   const isPlus = quota?.plan === 'plus';
 
   const handleSubscribe = async () => {
