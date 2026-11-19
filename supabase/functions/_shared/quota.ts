@@ -18,7 +18,7 @@ export interface QuotaSnapshot {
   periodStart: string;
   /** First day of the next calendar month (UTC), ISO date. */
   periodEnd: string | null;
-  periodType: 'lifetime' | 'monthly';
+  periodType: 'lifetime' | 'monthly' | 'trial';
   unlimited: boolean;
 }
 
@@ -50,7 +50,7 @@ export function normalizeQuota(raw: unknown): QuotaSnapshot | null {
     remaining,
     periodStart: asDate(record.period_start ?? record.periodStart),
     periodEnd: record.periodEnd == null && record.period_end == null ? null : asDate(record.period_end ?? record.periodEnd),
-    periodType: record.periodType === 'lifetime' ? 'lifetime' : 'monthly',
+    periodType: record.periodType === 'lifetime' ? 'lifetime' : record.periodType === 'trial' ? 'trial' : 'monthly',
     unlimited: record.unlimited === true,
   };
 }
