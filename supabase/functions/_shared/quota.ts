@@ -112,6 +112,7 @@ export interface QuotaView {
   remaining: number;
   periodStart: string;
   periodEnd: string | null;
+  periodType: 'lifetime' | 'monthly' | 'trial';
   canSearch: boolean;
   unlimited: boolean;
 }
@@ -124,6 +125,7 @@ export function toQuotaView(quota: QuotaSnapshot): QuotaView {
     remaining: quota.remaining,
     periodStart: quota.periodStart,
     periodEnd: quota.periodEnd,
+    periodType: quota.periodType,
     canSearch: quota.unlimited || quota.remaining > 0,
     unlimited: quota.unlimited,
   };
