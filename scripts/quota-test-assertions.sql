@@ -66,7 +66,7 @@ begin
   if (v->>'allowed')::boolean is distinct from true or (v->>'unlimited')::boolean is distinct from true
   then raise exception 'Owner search % rejected: %',i,v; end if;
  end loop;
- perform public.release_search_quota(owner_id,'free',true);
+ perform public.release_search_quota(owner_id,'free',true,public.current_period_start());
  select used into v_used from public.toby_owner_usage where user_id=owner_id;
  if v_used<>11 then raise exception 'Owner failed-search refund expected 11, got %',v_used; end if;
  v:=public.get_search_quota(owner_id,true);
@@ -83,6 +83,8 @@ declare
  trial_id uuid:='00000000-0000-4000-8000-000000000004';
  v jsonb;
  i integer;
+ v_started_at timestamptz;
+ v_started_at_after timestamptz;
 begin
  insert into auth.users(id,email) values(trial_id,'trial-test@example.invalid');
  v:=public.get_search_quota(trial_id,false);
@@ -97,9 +99,12 @@ begin
  v:=public.reserve_search_quota(trial_id,false);
  if (v->>'allowed')::boolean is distinct from false
  then raise exception 'Trial 11th search was allowed: %',v; end if;
- perform public.release_search_quota(trial_id,'free',false);
+ select started_at into v_started_at from public.toby_trials where user_id=trial_id;
+ perform public.release_search_quota(trial_id,'free',false,public.current_period_start());
  select to_jsonb(t) into v from public.toby_trials t where user_id=trial_id;
- if (v->>'used')::int<>9 then raise exception 'Trial refund did not decrement usage: %',v; end if;
+ select started_at into v_started_at_after from public.toby_trials where user_id=trial_id;
+ if (v->>'used')::int<>9 then raise exception 'Trial refund did not decrement usage through the period-aware overload: %',v; end if;
+ if v_started_at_after is distinct from v_started_at then raise exception 'Trial refund unexpectedly restarted the trial clock'; end if;
  update public.toby_trials set expires_at=now()-interval '1 second' where user_id=trial_id;
  v:=public.get_search_quota(trial_id,false);
  if (v->>'remaining')::int<>0 then raise exception 'Expired trial still has searches: %',v; end if;
