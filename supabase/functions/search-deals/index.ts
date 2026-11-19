@@ -1268,7 +1268,9 @@ Deno.serve(async (req: Request) => {
             ? `That was your last free search this month. Your allowance resets on ${quota.periodEnd}.`
             : `That was your last Toby Plus search this month. Your allowance resets on ${quota.periodEnd}.`
         : isApproachingLimit(quota.plan, quota.remaining)
-          ? `You have ${quota.remaining} of ${quota.limit} searches left this month.`
+          ? quota.periodType === "trial"
+            ? `You have ${quota.remaining} of ${quota.limit} searches left in your 7-day trial.`
+            : `You have ${quota.remaining} of ${quota.limit} searches left this month.`
           : null
       : null;
 
