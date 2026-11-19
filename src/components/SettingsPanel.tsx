@@ -192,6 +192,8 @@ export function SettingsPanel({ open, onClose, onSaved, settings }: SettingsPane
 
         <div className="p-5 border-t border-slate-800">
           <button
+            type="button"
+            aria-label="Save savings preferences"
             onClick={handleSave}
             className="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-900 font-semibold py-2.5 rounded-lg transition-colors active:scale-95"
           >
