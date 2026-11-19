@@ -281,7 +281,7 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
                     </div>
                     <p className="text-xs text-slate-500">JPG, PNG, or WebP · max 5 MB. Only you can access this photo for now.</p>
                   </div>
-                  <label className="block text-sm text-slate-300">Short bio<textarea value={bio} onChange={e => setBio(e.target.value)} maxLength={240} rows={2} placeholder="A little about you…" className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 p-3 text-white" /></label>
+                  <label className="block text-sm text-slate-300">Bio <span className="text-slate-500">(optional)</span><textarea value={bio} onChange={e => setBio(e.target.value)} maxLength={500} rows={4} placeholder="Tell the Toby community a little about yourself…" className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 p-3 text-white" /><span className="mt-1 block text-right text-xs text-slate-500">{bio.length}/500 characters</span></label>
                 </div>
                 <div className="space-y-3 rounded-xl border border-slate-700 bg-slate-800/40 p-4">
                   <div><h3 className="font-semibold text-white">What deals interest you?</h3><p className="text-xs text-slate-500">Choose any categories. Toby can use these to personalize your deal suggestions.</p></div>
