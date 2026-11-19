@@ -99,11 +99,11 @@ begin;
 select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000004',true);
 select set_config('request.jwt.claims','{"sub":"00000000-0000-4000-8000-000000000004","email":"trial-test@example.invalid","role":"authenticated"}',true);
 set local role authenticated;
-do $ declare v jsonb; begin
+do $$ declare v jsonb; begin
  v:=public.get_my_quota();
  if (v->>'periodType')<>'trial' or (v->>'limit')::int<>10 or (v->>'remaining')::int<>0
  then raise exception 'Trial authenticated quota read failed: %',v; end if;
-end $;
+end $$;
 reset role;
 rollback;
 
