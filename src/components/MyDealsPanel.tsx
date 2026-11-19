@@ -19,23 +19,52 @@ export function MyDealsPanel({ onSearch }: Props) {
 
   useEffect(() => {
     let alive = true;
+    let latestRequest = 0;
     const load = async () => {
+      const request = ++latestRequest;
+      setLoading(true);
       const client = getSupabaseClient();
-      if (!client) { if (alive) setLoading(false); return; }
-      const { data: auth } = await client.auth.getUser();
-      if (!auth.user) { if (alive) setLoading(false); return; }
-      const { data } = await client
-        .from('profiles')
-        .select('city,state,zip_code,interests')
-        .eq('id', auth.user.id)
-        .maybeSingle();
-      if (alive) {
-        setPreferences(data as MemberPreferences | null);
-        setLoading(false);
+      if (!client) {
+        if (alive && request === latestRequest) {
+          setPreferences(null);
+          setLoading(false);
+        }
+        return;
+      }
+      try {
+        const { data: auth, error: authError } = await client.auth.getUser();
+        if (authError) throw authError;
+        if (!auth.user) {
+          if (alive && request === latestRequest) {
+            setPreferences(null);
+            setLoading(false);
+          }
+          return;
+        }
+        const { data, error } = await client
+          .from('profiles')
+          .select('city,state,zip_code,interests')
+          .eq('id', auth.user.id)
+          .maybeSingle();
+        if (error) throw error;
+        if (alive && request === latestRequest) {
+          setPreferences(data as MemberPreferences | null);
+          setLoading(false);
+        }
+      } catch {
+        if (alive && request === latestRequest) {
+          setPreferences(null);
+          setLoading(false);
+        }
       }
     };
+    const handleProfileUpdated = () => { void load(); };
+    window.addEventListener('toby:profile-updated', handleProfileUpdated);
     void load();
-    return () => { alive = false; };
+    return () => {
+      alive = false;
+      window.removeEventListener('toby:profile-updated', handleProfileUpdated);
+    };
   }, []);
 
   if (loading) return null;
