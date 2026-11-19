@@ -41,6 +41,9 @@ create trigger on_auth_user_created_toby_trial
   after insert on auth.users
   for each row execute function public.initialize_toby_trial();
 
+-- Trigger execution does not require exposing the trigger function as an RPC.
+revoke all on function public.initialize_toby_trial() from public, anon, authenticated;
+
 -- Keep the owner unlimited and paid users on the existing 50/month quota.
 -- New signups use the trial row; older accounts retain their existing 5/month
 -- free allowance rather than having their accounts silently reset.
