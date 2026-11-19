@@ -121,6 +121,13 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
     try {
       const { data: auth } = await client.auth.getUser();
       if (!auth.user) throw new Error('Please sign in again to upload a photo.');
+      const { data: existingProfile, error: existingProfileError } = await client
+        .from('profiles')
+        .select('avatar_url')
+        .eq('id', auth.user.id)
+        .maybeSingle();
+      if (existingProfileError) throw existingProfileError;
+      const previousPath = typeof existingProfile?.avatar_url === 'string' ? existingProfile.avatar_url : null;
       const extension = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
       const path = `${auth.user.id}/${crypto.randomUUID()}.${extension}`;
       const { error: uploadError } = await client.storage.from('toby-profile-photos').upload(path, file, { contentType: file.type, upsert: false });
@@ -132,7 +139,14 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
       }
       const { data: photo } = await client.storage.from('toby-profile-photos').createSignedUrl(path, 3600);
       setAvatarPreview(photo?.signedUrl ?? '');
-      setMessage('Profile photo updated.');
+      if (previousPath && previousPath !== path && previousPath.startsWith(`${auth.user.id}/`)) {
+        const { error: cleanupError } = await client.storage.from('toby-profile-photos').remove([previousPath]);
+        setMessage(cleanupError
+          ? 'Profile photo updated. The previous photo could not be cleaned up.'
+          : 'Profile photo updated.');
+      } else {
+        setMessage('Profile photo updated.');
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not upload your photo.');
     } finally {
@@ -174,6 +188,7 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
       }
       const { error: saveError } = await client.from('profiles').upsert(values, { onConflict: 'id' });
       if (saveError) throw saveError;
+      window.dispatchEvent(new Event('toby:profile-updated'));
       setMessage('Your profile has been updated.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Your profile could not be saved.');
