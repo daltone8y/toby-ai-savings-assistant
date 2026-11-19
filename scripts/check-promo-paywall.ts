@@ -82,6 +82,7 @@ const corsSource = readFileSync(new URL('../supabase/functions/_shared/cors.ts',
 
 // Trial quota, existing-account copy, and promo redemption must agree.
 assert.ok(appSource.includes('quota={quota}'), 'the paywall must receive the current account quota');
+assert.ok(appSource.includes('{quota.used} used'), 'the visible account counter must show successful searches used as well as remaining');
 assert.ok(modalSource.includes("quota?.periodType === 'trial'"), 'trial copy must depend on the actual account quota');
 assert.ok(modalSource.includes('No charge has been made'), 'trial exhaustion must say there was no automatic charge');
 assert.ok(modalSource.includes("trigger.type !== 'search'"), 'non-search paywall actions must not be described as exhausted search quotas');
