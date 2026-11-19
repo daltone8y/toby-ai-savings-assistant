@@ -77,3 +77,8 @@ insert into public.search_usage(user_id,period_start,used) values
  ('00000000-0000-4000-8000-000000000001',(public.current_period_start()-interval '1 month')::date,5),
  ('00000000-0000-4000-8000-000000000002',(public.current_period_start()-interval '1 month')::date,50),
  ('00000000-0000-4000-8000-000000000003',public.current_period_start(),99);
+
+-- Minimal stand-ins for member tables used by the privilege regression checks.
+create table public.toby_blocks (id integer primary key);
+create table public.toby_friendships (id integer primary key);
+create table public.toby_deal_shares (id integer primary key);
