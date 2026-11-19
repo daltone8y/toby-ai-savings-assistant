@@ -340,7 +340,7 @@ export default function App() {
         <div className="mb-6">
           <div className="max-w-3xl mx-auto mb-3 flex items-center justify-between gap-3 rounded-xl border border-slate-700/70 bg-slate-900/70 px-4 py-2.5 text-sm" aria-live="polite">
             <span className="text-slate-300 font-medium">Searches remaining</span>
-            {quota ? quota.unlimited ? <span className="font-semibold text-emerald-300">{quota.used} searches used · Unlimited access</span> : <span className={quota.remaining === 0 ? 'font-semibold text-amber-300' : 'font-semibold text-emerald-300'}>{quota.remaining} of {quota.limit} searches remaining {quota.periodType === 'trial' ? 'in your 7-day trial' : 'this month'}</span> : <span className="text-slate-500">Checking…</span>}
+            {quota ? quota.unlimited ? <span className="font-semibold text-emerald-300">{quota.used} searches used · Unlimited access</span> : <span className={quota.remaining === 0 ? 'font-semibold text-amber-300' : 'font-semibold text-emerald-300'}>{quota.used} used · {quota.remaining} of {quota.limit} remaining {quota.periodType === 'trial' ? 'in your 7-day trial' : 'this month'}</span> : <span className="text-slate-500">Checking…</span>}
           </div>
           <SearchBar onSearch={handleSearch} isLoading={isLoading} initialValue={result?.query ?? sharedQuery} />
         </div>

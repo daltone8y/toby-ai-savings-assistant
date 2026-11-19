@@ -41,7 +41,7 @@ assert.match(quota, /unlimited: record\.unlimited === true/);
 assert.match(quota, /canSearch: quota\.unlimited \|\| quota\.remaining > 0/);
 assert.match(search, /user\.email\?\.trim\(\)\.toLowerCase\(\) === "daltone8y@gmail\.com"/);
 assert.match(search, /reserveSearch\(supabase, user\.id, isOwner\)/);
-assert.match(search, /releaseSearch\(supabase, user\.id, reservation\.quota\.plan, isOwner\)/);
+assert.match(search, /releaseSearch\(supabase, user\.id, reservation\.quota\.plan, isOwner, reservation\.quota\.periodStart\)/, 'failed searches refund the exact reserved quota period');
 assert.match(search, /readQuota\(supabase, user\.id, isOwner\)/);
 assert.match(search, /isOwner \|\| \(\s*reservation\.quota\.plan === "free"\s*&&\s*reservation\.quota\.used <= reservation\.quota\.limit/s);
 assert.match(search, /five free searches this month/i);

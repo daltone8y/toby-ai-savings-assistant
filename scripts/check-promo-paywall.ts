@@ -74,18 +74,37 @@ const appSource = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8
 const modalSource = readFileSync(new URL('../src/components/PaywallModal.tsx', import.meta.url), 'utf8');
 const accessSource = readFileSync(new URL('../src/components/TobyAccessGate.tsx', import.meta.url), 'utf8');
 const searchSource = readFileSync(new URL('../supabase/functions/search-deals/index.ts', import.meta.url), 'utf8');
+const quotaSource = readFileSync(new URL('../supabase/functions/_shared/quota.ts', import.meta.url), 'utf8');
+const accountSource = readFileSync(new URL('../src/components/AccountMenu.tsx', import.meta.url), 'utf8');
+const myDealsSource = readFileSync(new URL('../src/components/MyDealsPanel.tsx', import.meta.url), 'utf8');
 const stripeSetupSource = readFileSync(new URL('../scripts/setup-stripe-plans.ts', import.meta.url), 'utf8');
 const corsSource = readFileSync(new URL('../supabase/functions/_shared/cors.ts', import.meta.url), 'utf8');
 
 // Trial quota, existing-account copy, and promo redemption must agree.
 assert.ok(appSource.includes('quota={quota}'), 'the paywall must receive the current account quota');
+assert.ok(appSource.includes('{quota.used} used'), 'the visible account counter must show successful searches used as well as remaining');
 assert.ok(modalSource.includes("quota?.periodType === 'trial'"), 'trial copy must depend on the actual account quota');
 assert.ok(modalSource.includes('No charge has been made'), 'trial exhaustion must say there was no automatic charge');
+assert.ok(modalSource.includes("trigger.type !== 'search'"), 'non-search paywall actions must not be described as exhausted search quotas');
+assert.ok(modalSource.includes('This action is included with Toby Plus'), 'QR/email/promo paywalls must explain the Plus feature gate without implying searches ran out');
+assert.ok(modalSource.includes('Your remaining search allowance is unchanged'), 'non-search paywall actions must not consume another search');
 assert.ok(!modalSource.includes('Your 7-day trial includes 10 searches'), 'existing accounts must not be promised a trial they cannot claim');
 assert.ok(accessSource.includes('7 days and up to 10 searches'), 'new accounts must see the one-time trial terms before signup');
 assert.ok(accessSource.includes('No card required'), 'the trial must not require payment details');
 assert.ok(accessSource.includes('No automatic charge'), 'the trial must not auto-convert to paid');
 assert.ok(searchSource.includes('reservation.quota.used <= reservation.quota.limit'), 'free promo eligibility must use the actual allowance, including all 10 trial searches');
+const limitNoticeStart = searchSource.indexOf('const limitNotice =');
+const limitNoticeEnd = searchSource.indexOf('return jsonResponse(', limitNoticeStart);
+const limitNoticeSource = searchSource.slice(limitNoticeStart, limitNoticeEnd);
+assert.ok(limitNoticeSource.includes('quota.periodType === "trial"'), 'the last trial search must not promise a monthly reset');
+assert.ok(limitNoticeSource.includes('No charge has been made'), 'trial exhaustion must remain no-card and no-auto-charge');
+assert.ok(quotaSource.includes("record.periodType === 'trial' ? 'trial'"), 'the quota normalizer must preserve the one-time trial period type');
+assert.ok(quotaSource.includes('p_period_start: periodStart'), 'failed searches must refund the period that was reserved');
+assert.ok(searchSource.includes('reservation.quota.periodStart'), 'the search reservation period must be passed to the refund RPC');
+assert.ok(accountSource.includes('previousPath.startsWith'), 'profile photo cleanup must be restricted to the signed-in user folder');
+assert.ok(accountSource.includes("storage.from('toby-profile-photos').remove([previousPath])"), 'replaced profile photos must be removed from private storage');
+assert.ok(accountSource.includes("window.dispatchEvent(new Event('toby:profile-updated'))"), 'saving profile interests must notify the personalized deals panel');
+assert.ok(myDealsSource.includes("window.addEventListener('toby:profile-updated'"), 'personalized deals must refresh after profile saves');
 
 // Optional profile data must never carry over to another account or an empty profile.
 const authSwitchStart = accessSource.indexOf('if (nextUserId !== activeUserId)');
