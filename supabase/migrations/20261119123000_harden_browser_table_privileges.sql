@@ -17,5 +17,6 @@ grant all privileges on table public.toby_trials, public.toby_owner_usage to ser
 revoke all privileges on table public.toby_blocks, public.toby_friendships, public.toby_deal_shares
   from public, anon, authenticated;
 grant select, insert, delete on table public.toby_blocks to authenticated;
-grant select, insert, update, delete on table public.toby_friendships to authenticated;
+grant select, insert, delete on table public.toby_friendships to authenticated;
+grant update (status, updated_at) on table public.toby_friendships to authenticated;
 grant select, insert on table public.toby_deal_shares to authenticated;
