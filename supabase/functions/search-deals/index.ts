@@ -1158,7 +1158,7 @@ Deno.serve(async (req: Request) => {
       if (!charged) return;
       charged = false;
       try {
-        await releaseSearch(supabase, user.id, reservation.quota.plan, isOwner);
+        await releaseSearch(supabase, user.id, reservation.quota.plan, isOwner, reservation.quota.periodStart);
       } catch (releaseError) {
         console.error(
           "quota release failed",
@@ -1262,9 +1262,11 @@ Deno.serve(async (req: Request) => {
     const quota = quotaSnapshot ? toQuotaView(quotaSnapshot) : null;
     const limitNotice = quota && !quota.unlimited
       ? quota.remaining === 0
-        ? quota.plan === "free"
-          ? `That was your last free search this month. Your allowance resets on ${quota.periodEnd}.`
-          : `That was your last Toby Plus search this month. Your allowance resets on ${quota.periodEnd}.`
+        ? quota.periodType === "trial"
+          ? "That was your last trial search. No charge has been made."
+          : quota.plan === "free"
+            ? `That was your last free search this month. Your allowance resets on ${quota.periodEnd}.`
+            : `That was your last Toby Plus search this month. Your allowance resets on ${quota.periodEnd}.`
         : isApproachingLimit(quota.plan, quota.remaining)
           ? `You have ${quota.remaining} of ${quota.limit} searches left this month.`
           : null
