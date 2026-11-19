@@ -65,7 +65,7 @@ $$;
 
 -- New accounts receive exactly one trial row, and the trial starts at the
 -- first search attempt. Failed searches can refund usage without restarting time.
-do $
+do $$
 declare
  trial_id uuid:='00000000-0000-4000-8000-000000000004';
  v jsonb;
@@ -93,7 +93,7 @@ begin
  v:=public.reserve_search_quota(trial_id,false);
  if (v->>'allowed')::boolean is distinct from false then raise exception 'Expired trial allowed a search: %',v; end if;
 end;
-$;
+$$;
 
 begin;
 select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000004',true);
