@@ -120,7 +120,8 @@ async function ensurePrice(productId: string, spec: PlanSpec): Promise<string> {
   const matching = existingPrices.find(
     (price: any) => price?.unit_amount === spec.amount &&
       price?.recurring?.interval === spec.interval &&
-      price?.product === productId,
+      price?.product === productId &&
+      price?.metadata?.[MARKER] === "1",
   );
   if (matching?.id) {
     console.log(`  price ${spec.key}: reusing matching ${matching.id}`);
