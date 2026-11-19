@@ -5,6 +5,8 @@ declare
  plus_id uuid:='00000000-0000-4000-8000-000000000002';
  owner_id uuid:='00000000-0000-4000-8000-000000000003';
  v_used bigint;
+ v_prior_period date := (public.current_period_start() - interval '1 month')::date;
+ v_current_used bigint;
 begin
  v:=public.get_search_quota(free_id,false);
  if v->>'plan'<>'free' or (v->>'limit')::int<>5 or (v->>'used')::int<>0 or (v->>'remaining')::int<>5 or v->>'periodType'<>'monthly'
@@ -30,6 +32,17 @@ begin
  end loop;
  v:=public.reserve_search_quota(plus_id,false);
  if (v->>'allowed')::boolean is distinct from false then raise exception 'Plus 51st search allowed: %',v; end if;
+
+ -- A failed Plus search reserved in the previous UTC month must refund that
+ -- reservation's period, not subtract from the current month's counter.
+ insert into public.search_usage(user_id,period_start,used)
+ values(plus_id,v_prior_period,1)
+ on conflict(user_id,period_start) do update set used=1;
+ perform public.release_search_quota(plus_id,'plus',false,v_prior_period);
+ select used into v_used from public.search_usage where user_id=plus_id and period_start=v_prior_period;
+ select used into v_current_used from public.search_usage where user_id=plus_id and period_start=public.current_period_start();
+ if coalesce(v_used,-1)<>0 or coalesce(v_current_used,-1)<>50
+ then raise exception 'Plus failed-search refund crossed month boundary: prior %, current %',v_used,v_current_used; end if;
 
  -- Upgrade keeps the current-month usage count.
  insert into public.subscriptions(user_id,plan,status,current_period_end)
