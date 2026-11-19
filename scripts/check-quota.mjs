@@ -28,6 +28,7 @@ assert.match(plans, /annualPriceCents: null/);
 assert.match(trialMigration, /7 days/);
 assert.match(trialMigration, /used < 10/);
 assert.match(trialMigration, /after insert on auth\.users/);
+assert.match(trialMigration, /revoke all on function public\.initialize_toby_trial\(\) from public, anon, authenticated/i);
 assert.match(trialMigration, /no subscription is created automatically/i);
 assert.match(quota, /periodType: record\.periodType === 'lifetime' \? 'lifetime' : record\.periodType === 'trial' \? 'trial' : 'monthly'/);
 assert.match(quota, /p_is_owner: isOwner/);
