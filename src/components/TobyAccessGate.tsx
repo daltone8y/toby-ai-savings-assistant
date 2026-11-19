@@ -78,6 +78,17 @@ export function TobyAccessGate({ children }: Props) {
         setAgeGroup(saved.age_group || '');
         setInterests(saved.interests || []);
         setBio(saved.bio || '');
+      } else {
+        setFirstName('');
+        setLastName('');
+        setCity('');
+        setState('');
+        setStreetAddress('');
+        setDisplayName('');
+        setGender('');
+        setAgeGroup('');
+        setInterests([]);
+        setBio('');
       }
       setChecking(false);
     };
@@ -102,6 +113,11 @@ export function TobyAccessGate({ children }: Props) {
         setCity('');
         setState('');
         setStreetAddress('');
+        setDisplayName('');
+        setGender('');
+        setAgeGroup('');
+        setInterests([]);
+        setBio('');
         setProfileLoadFailed(false);
       }
       activeUserId = nextUserId;
