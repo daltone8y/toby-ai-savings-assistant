@@ -80,5 +80,12 @@ insert into public.search_usage(user_id,period_start,used) values
 
 -- Minimal stand-ins for member tables used by the privilege regression checks.
 create table public.toby_blocks (id integer primary key);
-create table public.toby_friendships (id integer primary key);
+create table public.toby_friendships (
+  id integer primary key,
+  requester_id uuid,
+  addressee_id uuid,
+  status text,
+  created_at timestamptz,
+  updated_at timestamptz
+);
 create table public.toby_deal_shares (id integer primary key);
