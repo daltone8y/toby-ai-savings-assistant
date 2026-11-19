@@ -82,6 +82,9 @@ assert.ok(appSource.includes('quota={quota}'), 'the paywall must receive the cur
 assert.ok(modalSource.includes("quota?.periodType === 'trial'"), 'trial copy must depend on the actual account quota');
 assert.ok(modalSource.includes('No charge has been made'), 'trial exhaustion must say there was no automatic charge');
 assert.ok(!modalSource.includes('Your 7-day trial includes 10 searches'), 'existing accounts must not be promised a trial they cannot claim');
+assert.ok(accessSource.includes('7 days and up to 10 searches'), 'new accounts must see the one-time trial terms before signup');
+assert.ok(accessSource.includes('No card required'), 'the trial must not require payment details');
+assert.ok(accessSource.includes('No automatic charge'), 'the trial must not auto-convert to paid');
 assert.ok(searchSource.includes('reservation.quota.used <= reservation.quota.limit'), 'free promo eligibility must use the actual allowance, including all 10 trial searches');
 
 // Optional profile data must never carry over to another account or an empty profile.
