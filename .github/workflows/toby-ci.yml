@@ -59,6 +59,7 @@ jobs:
           docker cp scripts/quota-test-fixture.sql "$POSTGRES_CONTAINER:/tmp/quota-test-fixture.sql"
           docker cp supabase/migrations/20261118220000_toby_monthly_search_quota_and_owner_entitlement.sql "$POSTGRES_CONTAINER:/tmp/toby-quota.sql"
           docker cp supabase/migrations/20261119030000_add_seven_day_ten_search_trial.sql "$POSTGRES_CONTAINER:/tmp/toby-trial.sql"
+          docker cp supabase/migrations/20261119181000_release_search_quota_for_reserved_period.sql "$POSTGRES_CONTAINER:/tmp/release-search-quota.sql"
           docker cp scripts/security-test-setup.sql "$POSTGRES_CONTAINER:/tmp/security-test-setup.sql"
           docker cp supabase/migrations/20261119123000_harden_browser_table_privileges.sql "$POSTGRES_CONTAINER:/tmp/harden-browser-table-privileges.sql"
           docker cp scripts/security-test-assertions.sql "$POSTGRES_CONTAINER:/tmp/security-test-assertions.sql"
@@ -66,6 +67,7 @@ jobs:
           docker exec "$POSTGRES_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d toby_test -f /tmp/quota-test-fixture.sql
           docker exec "$POSTGRES_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d toby_test -f /tmp/toby-quota.sql
           docker exec "$POSTGRES_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d toby_test -f /tmp/toby-trial.sql
+          docker exec "$POSTGRES_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d toby_test -f /tmp/release-search-quota.sql
           docker exec "$POSTGRES_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d toby_test -f /tmp/security-test-setup.sql
           docker exec "$POSTGRES_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d toby_test -f /tmp/harden-browser-table-privileges.sql
           docker exec "$POSTGRES_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d toby_test -f /tmp/security-test-assertions.sql
