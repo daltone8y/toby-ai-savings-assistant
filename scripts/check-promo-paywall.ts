@@ -75,6 +75,7 @@ const modalSource = readFileSync(new URL('../src/components/PaywallModal.tsx', i
 const accessSource = readFileSync(new URL('../src/components/TobyAccessGate.tsx', import.meta.url), 'utf8');
 const searchSource = readFileSync(new URL('../supabase/functions/search-deals/index.ts', import.meta.url), 'utf8');
 const stripeSetupSource = readFileSync(new URL('../scripts/setup-stripe-plans.ts', import.meta.url), 'utf8');
+const corsSource = readFileSync(new URL('../supabase/functions/_shared/cors.ts', import.meta.url), 'utf8');
 
 // Trial quota, existing-account copy, and promo redemption must agree.
 assert.ok(appSource.includes('quota={quota}'), 'the paywall must receive the current account quota');
@@ -112,6 +113,8 @@ assert.ok(stepsSource.slice(bogoBranch, loyaltyBranch).includes('if (hasPromoCod
 
 // Stripe setup must not reuse a price checkout will reject for missing metadata.
 assert.ok(stripeSetupSource.includes('price?.metadata?.[MARKER] === "1"'), 'reused Stripe prices must carry Toby metadata');
+assert.ok(corsSource.includes('"https://tobydiggsdeals.com"'), 'the Toby custom domain must be allowed by Edge Function CORS');
+assert.ok(corsSource.includes('"https://www.tobydiggsdeals.com"'), 'the www Toby custom domain must be allowed by Edge Function CORS');
 assert.match(appSource, /consumePendingBillingAction/);
 assert.match(appSource, /setPendingTrigger\(\{ \.\.\.pending\.trigger/);
 assert.match(modalSource, /onCheckoutStart\(trigger, sessionData\.session\.user\.id\)/);
