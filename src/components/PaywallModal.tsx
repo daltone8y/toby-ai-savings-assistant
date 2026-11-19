@@ -9,6 +9,7 @@ interface PaywallModalProps {
   onClose: () => void;
   onUnlocked: (trigger: PaywallTrigger) => void;
   onCheckoutStart: (trigger: PaywallTrigger, userId: string) => void;
+  quota: { plan: 'free' | 'plus'; limit: number; used: number; remaining: number; periodType?: string } | null;
 }
 
 const TRIGGER_LABELS: Record<PaywallTrigger['type'], string> = {
@@ -18,7 +19,7 @@ const TRIGGER_LABELS: Record<PaywallTrigger['type'], string> = {
   search: 'Continue Searching',
 };
 
-export function PaywallModal({ trigger, onClose, onUnlocked, onCheckoutStart }: PaywallModalProps) {
+export function PaywallModal({ trigger, onClose, onUnlocked, onCheckoutStart, quota }: PaywallModalProps) {
   const [licenseKey, setLicenseKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -32,6 +33,9 @@ export function PaywallModal({ trigger, onClose, onUnlocked, onCheckoutStart }: 
   }, [trigger]);
 
   if (!trigger) return null;
+
+  const isTrial = quota?.plan === 'free' && quota?.periodType === 'trial';
+  const isPlus = quota?.plan === 'plus';
 
   const handleSubscribe = async () => {
     setBusy(true);
@@ -85,12 +89,24 @@ export function PaywallModal({ trigger, onClose, onUnlocked, onCheckoutStart }: 
         </div>
         <div className="p-6">
           <div className="text-center mb-5">
-            <p className="text-slate-300 text-sm mb-2">Your 7-day trial includes 10 searches. No credit card required and no automatic charge.</p>
+            <p className="text-slate-300 text-sm mb-2">
+              {isTrial
+                ? 'Your 7-day trial has ended or all 10 trial searches have been used. No charge has been made.'
+                : isPlus
+                  ? "You've used all 50 Toby Plus searches for this month. Your allowance resets at the start of next month."
+                  : quota?.plan === 'free'
+                    ? "You've used all 5 free searches for this month. You can choose Toby Plus if you'd like to continue."
+                    : 'Your current free search allowance is used up. You can choose Toby Plus if you would like to continue.'}
+            </p>
             <div className="flex items-baseline justify-center gap-1">
               <span className="text-5xl font-bold text-emerald-400">$7.99</span>
               <span className="text-slate-500 text-sm">/ month</span>
             </div>
-            <p className="text-xs text-slate-500 mt-2">Cancel anytime. After your trial, choose whether to subscribe. Toby Plus includes 50 successful searches each month for $7.99/month.</p>
+            <p className="text-xs text-slate-500 mt-2">
+              {isPlus
+                ? 'Your Toby Plus search allowance resets at the start of each calendar month.'
+                : 'Toby Plus includes 50 successful searches each month for $7.99/month. A subscription starts only after you choose Subscribe and complete Stripe Checkout; there is no automatic trial charge.'}
+            </p>
           </div>
           <ul className="space-y-2.5 mb-6">
             {['50 successful searches per calendar month', 'Search coupons, local deals, rebates and savings strategies', 'Your monthly allowance is tracked on your Toby account'].map(feature => (
@@ -100,9 +116,11 @@ export function PaywallModal({ trigger, onClose, onUnlocked, onCheckoutStart }: 
               </li>
             ))}
           </ul>
-          <button onClick={() => void handleSubscribe()} disabled={busy} className="flex items-center justify-center gap-2 w-full bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-900 font-bold py-3.5 rounded-xl transition-all">
-            {busy ? <LoaderCircle className="w-4 h-4 animate-spin" /> : <>Subscribe — $7.99/month <ExternalLink className="w-4 h-4" /></>}
-          </button>
+          {!isPlus && (
+            <button onClick={() => void handleSubscribe()} disabled={busy} className="flex items-center justify-center gap-2 w-full bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-900 font-bold py-3.5 rounded-xl transition-all">
+              {busy ? <LoaderCircle className="w-4 h-4 animate-spin" /> : <>Subscribe — $7.99/month <ExternalLink className="w-4 h-4" /></>}
+            </button>
+          )}
 
           <div className="mt-5 border-t border-slate-800 pt-4">
             <button type="button" onClick={() => setLegacyOpen(value => !value)} className="text-xs text-slate-400 hover:text-slate-200">

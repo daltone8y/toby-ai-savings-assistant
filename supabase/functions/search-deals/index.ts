@@ -596,28 +596,44 @@ function buildSteps(
     return steps;
   }
 
+  if (offerType === "Rebate") {
+    steps.push("Check the rebate eligibility requirements and purchase window.");
+    if (hasPromoCode) {
+      steps.push("Use the revealed code in the merchant’s discount or promo-code field.");
+    }
+    steps.push("Complete your purchase and save the receipt.");
+    steps.push("Submit the rebate form online or by mail within the required timeframe.");
+    return steps;
+  }
+
+  if (offerType === "BOGO") {
+    steps.push("Add two qualifying items to your cart.");
+    if (hasPromoCode) {
+      steps.push("Use the revealed code in the merchant’s discount or promo-code field.");
+    }
+    steps.push("Verify the buy-one-get-one discount appears at checkout before paying.");
+    return steps;
+  }
+
+  if (offerType === "Loyalty Reward") {
+    steps.push("Sign up for the store's loyalty or rewards program if you haven't already.");
+    steps.push("Check if the offer requires a minimum purchase or specific item.");
+    if (hasPromoCode) {
+      steps.push("Use the revealed code in the merchant’s discount or promo-code field.");
+    }
+    steps.push("Complete your purchase using your loyalty account to earn the bonus.");
+    return steps;
+  }
+
   if (hasPromoCode) {
     steps.push("Use the revealed code in the merchant’s discount or promo-code field.");
     steps.push("Check that the advertised savings appear in your order total before paying.");
     return steps;
   }
 
-  if (offerType === "Rebate") {
-    steps.push("Check the rebate eligibility requirements and purchase window.");
-    steps.push("Complete your purchase and save the receipt.");
-    steps.push("Submit the rebate form online or by mail within the required timeframe.");
-  } else if (offerType === "Loyalty Reward") {
-    steps.push("Sign up for the store's loyalty or rewards program if you haven't already.");
-    steps.push("Check if the offer requires a minimum purchase or specific item.");
-    steps.push("Complete your purchase using your loyalty account to earn the bonus.");
-  } else if (offerType === "BOGO") {
-    steps.push("Add two qualifying items to your cart.");
-    steps.push("The discount should apply automatically at checkout — verify before completing.");
-  } else {
-    steps.push("Check the offer conditions Toby extracted and confirm the offer is still active.");
-    steps.push("Apply the offer through the merchant’s stated redemption method.");
-    steps.push("Confirm the discount appears in your order total before paying.");
-  }
+  steps.push("Check the offer conditions Toby extracted and confirm the offer is still active.");
+  steps.push("Apply the offer through the merchant’s stated redemption method.");
+  steps.push("Confirm the discount appears in your order total before paying.");
 
   return steps;
 }
@@ -1162,7 +1178,10 @@ Deno.serve(async (req: Request) => {
           stores,
           secret,
           user.id,
-          isOwner || (reservation.quota.plan === "free" && reservation.quota.used <= 5),
+          isOwner || (
+            reservation.quota.plan === "free" &&
+            reservation.quota.used <= reservation.quota.limit
+          ),
           effectiveZip,
           favoriteStores,
           userLocation,
