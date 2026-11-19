@@ -90,13 +90,17 @@ export function PaywallModal({ trigger, onClose, onUnlocked, onCheckoutStart, qu
         <div className="p-6">
           <div className="text-center mb-5">
             <p className="text-slate-300 text-sm mb-2">
-              {isTrial
-                ? 'Your 7-day trial has ended or all 10 trial searches have been used. No charge has been made.'
-                : isPlus
-                  ? "You've used all 50 Toby Plus searches for this month. Your allowance resets at the start of next month."
-                  : quota?.plan === 'free'
-                    ? "You've used all 5 free searches for this month. You can choose Toby Plus if you'd like to continue."
-                    : 'Your current free search allowance is used up. You can choose Toby Plus if you would like to continue.'}
+              {trigger.type !== 'search'
+                ? isPlus
+                  ? 'Your Toby Plus plan is active. Refresh Toby and try this action again.'
+                  : 'This action is included with Toby Plus. Your remaining search allowance is unchanged.'
+                : isTrial
+                  ? 'Your 7-day trial has ended or all 10 trial searches have been used. No charge has been made.'
+                  : isPlus
+                    ? "You've used all 50 Toby Plus searches for this month. Your allowance resets at the start of next month."
+                    : quota?.plan === 'free'
+                      ? "You've used all 5 free searches for this month. You can choose Toby Plus if you'd like to continue."
+                      : 'Your current free search allowance is used up. You can choose Toby Plus if you would like to continue.'}
             </p>
             <div className="flex items-baseline justify-center gap-1">
               <span className="text-5xl font-bold text-emerald-400">$7.99</span>
