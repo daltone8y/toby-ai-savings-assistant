@@ -21,6 +21,7 @@ export default function App() {
     return sharedZip ? { ...saved, zipCode: sharedZip } : saved;
   });
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSavedNotice, setSettingsSavedNotice] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [result, setResult] = useState<SearchResult | null>(null);
   const [resultOwnerId, setResultOwnerId] = useState<string | null>(null);
@@ -228,6 +229,7 @@ export default function App() {
     async (query: string) => {
       setIsLoading(true);
       setError(null);
+      setSettingsSavedNotice(false);
       try {
         const data = await searchDealsLive(query, settings);
         setResult(data);
@@ -254,12 +256,14 @@ export default function App() {
   }, [sharedQuery, handleSearch, result]);
 
   const handleNewSearch = () => {
+    setSettingsSavedNotice(false);
     setResult(null);
     setError(null);
   };
 
   const handleSettingsSaved = (newSettings: UserSettings) => {
     setSettings(newSettings);
+    setSettingsSavedNotice(true);
   };
 
   const requestPaywall = (trigger: PaywallTrigger) => {
@@ -322,6 +326,13 @@ export default function App() {
                 ✕
               </button>
             </div>
+          </div>
+        )}
+
+        {settingsSavedNotice && (
+          <div role="status" aria-live="polite" className="mx-auto mb-4 flex max-w-3xl items-center justify-between gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
+            <span>Your savings preferences have been saved.</span>
+            <button type="button" aria-label="Dismiss save confirmation" onClick={() => setSettingsSavedNotice(false)} className="rounded px-2 py-1 text-emerald-200 hover:bg-emerald-500/20">Dismiss</button>
           </div>
         )}
 
