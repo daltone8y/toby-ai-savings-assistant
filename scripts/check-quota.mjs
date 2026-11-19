@@ -24,6 +24,10 @@ assert.match(migration, /grant execute on function public\.reserve_search_quota\
 assert.match(plans, /monthlySearches: 5/);
 assert.match(plans, /monthlySearches: 50/);
 assert.match(plans, /monthlyPriceCents: 799/);
+const stripeSetup = read('../scripts/setup-stripe-plans.ts');
+assert.match(stripeSetup, /amount: 799/);
+assert.match(stripeSetup, /transfer_lookup_key = "true"/);
+assert.match(stripeSetup, /price\?\.unit_amount === spec\.amount/);
 assert.match(plans, /annualPriceCents: null/);
 assert.match(trialMigration, /7 days/);
 assert.match(trialMigration, /used < 10/);
