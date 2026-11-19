@@ -1,5 +1,5 @@
 -- Existing tables must retain only the exact browser operations they need.
-do $
+do $toby$
 declare
   role_name text;
   table_name text;
@@ -78,12 +78,12 @@ begin
     raise exception 'Service role lost quota mutation access';
   end if;
 end;
-$$;
+$toby$;
 
 -- Tables created by the migration owner after hardening must not inherit
 -- browser-role grants automatically.
 create table public.default_grant_probe (id integer primary key);
-do $$
+do $toby$
 begin
   if has_table_privilege('anon','public.default_grant_probe','SELECT')
      or has_table_privilege('authenticated','public.default_grant_probe','SELECT')
@@ -98,5 +98,5 @@ begin
     raise exception 'Future public tables still inherit browser-role grants';
   end if;
 end;
-$$;
+$toby$;
 drop table public.default_grant_probe;
