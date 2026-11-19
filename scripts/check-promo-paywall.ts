@@ -72,6 +72,46 @@ assert.equal(consumePendingBillingAction(storage, 'user-1', 60 * 60 * 1000 + 100
 
 const appSource = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
 const modalSource = readFileSync(new URL('../src/components/PaywallModal.tsx', import.meta.url), 'utf8');
+const accessSource = readFileSync(new URL('../src/components/TobyAccessGate.tsx', import.meta.url), 'utf8');
+const searchSource = readFileSync(new URL('../supabase/functions/search-deals/index.ts', import.meta.url), 'utf8');
+const stripeSetupSource = readFileSync(new URL('../scripts/setup-stripe-plans.ts', import.meta.url), 'utf8');
+
+// Trial quota, existing-account copy, and promo redemption must agree.
+assert.ok(appSource.includes('quota={quota}'), 'the paywall must receive the current account quota');
+assert.ok(modalSource.includes("quota?.periodType === 'trial'"), 'trial copy must depend on the actual account quota');
+assert.ok(modalSource.includes('No charge has been made'), 'trial exhaustion must say there was no automatic charge');
+assert.ok(!modalSource.includes('Your 7-day trial includes 10 searches'), 'existing accounts must not be promised a trial they cannot claim');
+assert.ok(searchSource.includes('reservation.quota.used <= reservation.quota.limit'), 'free promo eligibility must use the actual allowance, including all 10 trial searches');
+
+// Optional profile data must never carry over to another account or an empty profile.
+const authSwitchStart = accessSource.indexOf('if (nextUserId !== activeUserId)');
+const authSwitchEnd = accessSource.indexOf('activeUserId = nextUserId', authSwitchStart);
+const emptyProfileStart = accessSource.indexOf('if (saved)');
+const emptyProfileEnd = accessSource.indexOf('setChecking(false);', emptyProfileStart);
+assert.ok(authSwitchStart >= 0 && authSwitchEnd > authSwitchStart, 'account-switch reset block must exist');
+assert.ok(emptyProfileStart >= 0 && emptyProfileEnd > emptyProfileStart, 'empty-profile reset block must exist');
+const authSwitch = accessSource.slice(authSwitchStart, authSwitchEnd);
+const emptyProfile = accessSource.slice(emptyProfileStart, emptyProfileEnd);
+for (const setter of ['setDisplayName', 'setGender', 'setAgeGroup', 'setInterests', 'setBio']) {
+  assert.ok(authSwitch.includes(setter + '('), setter + ' must clear on account switch');
+  assert.ok(emptyProfile.includes(setter + '('), setter + ' must clear when the profile is missing');
+}
+
+// Rebate and BOGO instructions must not be skipped when a promo code is present.
+const stepsStart = searchSource.indexOf('function buildSteps(');
+const stepsEnd = searchSource.indexOf('// Area assessment', stepsStart);
+assert.ok(stepsStart >= 0 && stepsEnd > stepsStart, 'deal-step builder must exist');
+const stepsSource = searchSource.slice(stepsStart, stepsEnd);
+const rebateBranch = stepsSource.indexOf('if (offerType === "Rebate")');
+const bogoBranch = stepsSource.indexOf('if (offerType === "BOGO")');
+const loyaltyBranch = stepsSource.indexOf('if (offerType === "Loyalty Reward")');
+const genericPromoBranch = stepsSource.lastIndexOf('if (hasPromoCode) {');
+assert.ok(rebateBranch >= 0 && bogoBranch > rebateBranch && loyaltyBranch > bogoBranch && genericPromoBranch > loyaltyBranch, 'offer-specific steps must precede generic promo steps');
+assert.ok(stepsSource.slice(rebateBranch, bogoBranch).includes('if (hasPromoCode)'), 'rebate instructions must retain promo-code steps');
+assert.ok(stepsSource.slice(bogoBranch, loyaltyBranch).includes('if (hasPromoCode)'), 'BOGO instructions must retain promo-code steps');
+
+// Stripe setup must not reuse a price checkout will reject for missing metadata.
+assert.ok(stripeSetupSource.includes('price?.metadata?.[MARKER] === "1"'), 'reused Stripe prices must carry Toby metadata');
 assert.match(appSource, /consumePendingBillingAction/);
 assert.match(appSource, /setPendingTrigger\(\{ \.\.\.pending\.trigger/);
 assert.match(modalSource, /onCheckoutStart\(trigger, sessionData\.session\.user\.id\)/);
