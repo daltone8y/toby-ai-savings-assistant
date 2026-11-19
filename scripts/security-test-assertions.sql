@@ -1,6 +1,24 @@
 -- Existing tables must retain only the exact browser operations they need.
-do $$
+do $
+declare
+  role_name text;
+  table_name text;
 begin
+  -- Every existing public table must keep these powerful privileges away
+  -- from browser roles, not just the social tables checked below.
+  for role_name in select unnest(array['anon', 'authenticated']) loop
+    for table_name in
+      select format('%I.%I', schemaname, tablename)
+      from pg_tables
+      where schemaname = 'public'
+    loop
+      if has_table_privilege(role_name, table_name, 'MAINTAIN')
+         or has_table_privilege(role_name, table_name, 'REFERENCES')
+         or has_table_privilege(role_name, table_name, 'TRIGGER') then
+        raise exception 'Browser role % retains MAINTAIN, REFERENCES, or TRIGGER on %', role_name, table_name;
+      end if;
+    end loop;
+  end loop;
   if has_table_privilege('anon','public.toby_blocks','SELECT')
      or has_table_privilege('anon','public.toby_friendships','INSERT')
      or has_table_privilege('anon','public.toby_deal_shares','SELECT') then
@@ -70,7 +88,13 @@ begin
   if has_table_privilege('anon','public.default_grant_probe','SELECT')
      or has_table_privilege('authenticated','public.default_grant_probe','SELECT')
      or has_table_privilege('anon','public.default_grant_probe','TRUNCATE')
-     or has_table_privilege('authenticated','public.default_grant_probe','TRUNCATE') then
+     or has_table_privilege('authenticated','public.default_grant_probe','TRUNCATE')
+     or has_table_privilege('anon','public.default_grant_probe','MAINTAIN')
+     or has_table_privilege('authenticated','public.default_grant_probe','MAINTAIN')
+     or has_table_privilege('anon','public.default_grant_probe','REFERENCES')
+     or has_table_privilege('authenticated','public.default_grant_probe','REFERENCES')
+     or has_table_privilege('anon','public.default_grant_probe','TRIGGER')
+     or has_table_privilege('authenticated','public.default_grant_probe','TRIGGER') then
     raise exception 'Future public tables still inherit browser-role grants';
   end if;
 end;
