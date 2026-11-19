@@ -39,9 +39,13 @@ begin
 
   if not has_table_privilege('authenticated','public.toby_friendships','SELECT')
      or not has_table_privilege('authenticated','public.toby_friendships','INSERT')
-     or not has_table_privilege('authenticated','public.toby_friendships','UPDATE')
-     or not has_table_privilege('authenticated','public.toby_friendships','DELETE') then
-    raise exception 'Friendship operations do not match the app policy';
+     or not has_table_privilege('authenticated','public.toby_friendships','DELETE')
+     or has_table_privilege('authenticated','public.toby_friendships','UPDATE')
+     or not has_column_privilege('authenticated','public.toby_friendships','status','UPDATE')
+     or not has_column_privilege('authenticated','public.toby_friendships','updated_at','UPDATE')
+     or has_column_privilege('authenticated','public.toby_friendships','requester_id','UPDATE')
+     or has_column_privilege('authenticated','public.toby_friendships','addressee_id','UPDATE') then
+    raise exception 'Friendship updates must be limited to status and updated_at';
   end if;
 
   if not has_table_privilege('authenticated','public.toby_deal_shares','SELECT')
