@@ -134,14 +134,24 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
       if (uploadError) throw uploadError;
       const { error: saveError } = await client.from('profiles').update({ avatar_url: path, updated_at: new Date().toISOString() }).eq('id', auth.user.id);
       if (saveError) {
-        await client.storage.from('toby-profile-photos').remove([path]);
+        try {
+          await client.storage.from('toby-profile-photos').remove([path]);
+        } catch {
+          // Best-effort cleanup must not hide the profile-save error.
+        }
         throw saveError;
       }
       const { data: photo } = await client.storage.from('toby-profile-photos').createSignedUrl(path, 3600);
       setAvatarPreview(photo?.signedUrl ?? '');
       if (previousPath && previousPath !== path && previousPath.startsWith(`${auth.user.id}/`)) {
-        const { error: cleanupError } = await client.storage.from('toby-profile-photos').remove([previousPath]);
-        setMessage(cleanupError
+        let cleanupFailed = false;
+        try {
+          const { error: cleanupError } = await client.storage.from('toby-profile-photos').remove([previousPath]);
+          cleanupFailed = Boolean(cleanupError);
+        } catch {
+          cleanupFailed = true;
+        }
+        setMessage(cleanupFailed
           ? 'Profile photo updated. The previous photo could not be cleaned up.'
           : 'Profile photo updated.');
       } else {
