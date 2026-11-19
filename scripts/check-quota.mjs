@@ -39,6 +39,8 @@ assert.match(search, /releaseSearch\(supabase, user\.id, reservation\.quota\.pla
 assert.match(search, /readQuota\(supabase, user\.id, isOwner\)/);
 assert.match(search, /isOwner \|\| \(reservation\.quota\.plan === "free"/);
 assert.match(search, /five free searches this month/i);
+assert.match(search, /7-day trial has ended or all 10 trial searches have been used/i);
+assert.match(search, /No charge has been made/i);
 assert.match(app, /quota\.unlimited \?/);
 assert.match(app, /searches used · Unlimited access/);
 assert.match(paywall, /7-day trial includes 10 searches/);
