@@ -98,6 +98,7 @@ const limitNoticeEnd = searchSource.indexOf('return jsonResponse(', limitNoticeS
 const limitNoticeSource = searchSource.slice(limitNoticeStart, limitNoticeEnd);
 assert.ok(limitNoticeSource.includes('quota.periodType === "trial"'), 'the last trial search must not promise a monthly reset');
 assert.ok(limitNoticeSource.includes('No charge has been made'), 'trial exhaustion must remain no-card and no-auto-charge');
+assert.ok(quotaSource.includes("record.periodType === 'trial' ? 'trial'"), 'the quota normalizer must preserve the one-time trial period type');
 assert.ok(quotaSource.includes('p_period_start: periodStart'), 'failed searches must refund the period that was reserved');
 assert.ok(searchSource.includes('reservation.quota.periodStart'), 'the search reservation period must be passed to the refund RPC');
 assert.ok(accountSource.includes('previousPath.startsWith'), 'profile photo cleanup must be restricted to the signed-in user folder');
