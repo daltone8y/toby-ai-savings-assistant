@@ -49,6 +49,14 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
+  // Keep the underlying app from scrolling while the full-screen profile page is open.
+  useEffect(() => {
+    if (!profileOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = previousOverflow; };
+  }, [profileOpen]);
+
   const editProfile = async () => {
     setOpen(false);
     setProfileOpen(true);
@@ -220,9 +228,9 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
       {friendsOpen && <FriendsPanel onClose={() => setFriendsOpen(false)} />}
 
       {profileOpen && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/85 p-4 backdrop-blur-sm">
-          <form onSubmit={saveProfile} className="max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-5 shadow-2xl">
-            <div className="flex items-center justify-between">
+        <div className="fixed inset-0 z-[60] h-[100dvh] w-full overflow-y-auto overscroll-y-contain bg-slate-950">
+          <form onSubmit={saveProfile} className="min-h-full w-full space-y-4 bg-slate-900 px-4 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] pt-4 sm:px-6 sm:pt-6">
+            <div className="sticky top-0 z-10 -mx-4 flex items-center justify-between border-b border-slate-800 bg-slate-900/95 px-4 py-3 backdrop-blur-sm sm:-mx-6 sm:px-6">
               <h2 className="text-lg font-semibold text-white">Your Toby account</h2>
               <button type="button" aria-label="Close profile" onClick={() => setProfileOpen(false)} className="rounded-lg p-2 text-slate-400 hover:bg-slate-800 hover:text-white"><X className="h-5 w-5" /></button>
             </div>
