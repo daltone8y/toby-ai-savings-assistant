@@ -57,6 +57,9 @@ assert.match(cors, /https:\/\/feature-personalized-member\.toby-ai-savings-assis
 assert.match(cors, /https:\/\/feature-toby-family-beta-trial\.toby-ai-savings-assistant\.pages\.dev/);
 
 assert.match(checkout, /form\.set\("mode", "subscription"\)/);
+assert.match(checkout, /price\.unit_amount === 799/);
+assert.match(checkout, /price\.lookup_key === priceLookupKey/);
+assert.match(checkout, /integration_identifier/);
 assert.match(checkout, /alreadyHasPaidAccess/);
 assert.match(webhook, /customer\.subscription\.created/);
 assert.match(webhook, /customer\.subscription\.updated/);
