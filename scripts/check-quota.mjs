@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const migration = read('../supabase/migrations/20261118220000_toby_monthly_search_quota_and_owner_entitlement.sql');
+const trialMigration = read('../supabase/migrations/20261119030000_add_seven_day_ten_search_trial.sql');
 const plans = read('../supabase/functions/_shared/plans.ts');
 const quota = read('../supabase/functions/_shared/quota.ts');
 const search = read('../supabase/functions/search-deals/index.ts');
@@ -22,8 +23,13 @@ assert.match(migration, /grant execute on function public\.reserve_search_quota\
 
 assert.match(plans, /monthlySearches: 5/);
 assert.match(plans, /monthlySearches: 50/);
-assert.match(plans, /monthlyPriceCents: 499/);
+assert.match(plans, /monthlyPriceCents: 799/);
 assert.match(plans, /annualPriceCents: null/);
+assert.match(trialMigration, /7 days/);
+assert.match(trialMigration, /used < 10/);
+assert.match(trialMigration, /after insert on auth\.users/);
+assert.match(trialMigration, /no subscription is created automatically/i);
+assert.match(quota, /periodType: record\.periodType === 'lifetime' \? 'lifetime' : record\.periodType === 'trial' \? 'trial' : 'monthly'/);
 assert.match(quota, /p_is_owner: isOwner/);
 assert.match(quota, /unlimited: record\.unlimited === true/);
 assert.match(quota, /canSearch: quota\.unlimited \|\| quota\.remaining > 0/);
@@ -35,7 +41,10 @@ assert.match(search, /isOwner \|\| \(reservation\.quota\.plan === "free"/);
 assert.match(search, /five free searches this month/i);
 assert.match(app, /quota\.unlimited \?/);
 assert.match(app, /searches used · Unlimited access/);
-assert.match(paywall, /5 successful searches each month/);
+assert.match(paywall, /7-day trial includes 10 searches/);
+assert.match(paywall, /No credit card required and no automatic charge/);
+assert.match(paywall, /\$7\.99/);
+assert.match(paywall, /50 successful searches each month/);
 assert.match(cors, /https:\/\/tobydigsdeals\.com/);
 assert.match(cors, /https:\/\/feature-personalized-member\.toby-ai-savings-assistant\.pages\.dev/);
 
@@ -45,4 +54,4 @@ assert.match(webhook, /customer\.subscription\.created/);
 assert.match(webhook, /customer\.subscription\.updated/);
 assert.match(webhook, /customer\.subscription\.deleted/);
 
-console.log('monthly quota, owner entitlement, and subscription regression checks passed');
+console.log('monthly quota, trial, owner entitlement, and subscription regression checks passed');
