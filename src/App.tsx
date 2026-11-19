@@ -472,6 +472,7 @@ export default function App() {
       />
       <PaywallModal
         trigger={paywallTrigger}
+        quota={quota}
         onClose={() => setPaywallTrigger(null)}
         onUnlocked={handleUnlocked}
         onCheckoutStart={handleCheckoutStart}
