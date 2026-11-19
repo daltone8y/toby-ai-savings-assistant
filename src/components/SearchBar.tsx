@@ -29,7 +29,10 @@ export function SearchBar({ onSearch, isLoading, initialValue = '' }: SearchBarP
             <Sparkles className="w-5 h-5" />
           </div>
           <input
-            type="text"
+            type="search"
+            name="toby-search"
+            role="searchbox"
+            aria-label="Search for deals"
             value={value}
             onChange={(e) => setValue(e.target.value)}
             placeholder={SEARCH_PLACEHOLDER}
