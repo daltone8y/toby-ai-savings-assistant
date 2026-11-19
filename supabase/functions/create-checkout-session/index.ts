@@ -13,11 +13,11 @@ Deno.serve(async (req: Request) => {
   const anonKey = Deno.env.get("SUPABASE_ANON_KEY") || "";
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
   const stripeKey = Deno.env.get("STRIPE_SECRET_KEY") || "";
-  const priceId = Deno.env.get("STRIPE_PRICE_MONTHLY") || "";
+  const priceLookupKey = (Deno.env.get("STRIPE_PRICE_LOOKUP_KEY") || "toby_plus_monthly").trim();
   const appUrl = (Deno.env.get("TOBY_APP_URL") || "").replace(/\/+$/, "");
   const token = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
 
-  if (!supabaseUrl || !anonKey || !serviceKey || !stripeKey || !priceId || !appUrl) {
+  if (!supabaseUrl || !anonKey || !serviceKey || !stripeKey || !priceLookupKey || !appUrl) {
     return jsonResponse({ error: "Monthly checkout is not configured yet." }, 503, cors);
   }
   if (!token) return jsonResponse({ error: "Please sign in before subscribing." }, 401, cors);
@@ -62,13 +62,44 @@ Deno.serve(async (req: Request) => {
     );
   }
 
+  // Resolve the active price by lookup key in the current Stripe mode. This
+  // prevents a stale environment variable from charging an old $4.99 amount
+  // while the app advertises the approved $7.99 plan.
+  const priceUrl = new URL("https://api.stripe.com/v1/prices");
+  priceUrl.searchParams.append("lookup_keys[]", priceLookupKey);
+  priceUrl.searchParams.set("active", "true");
+  const priceResponse = await fetch(priceUrl.toString(), {
+    headers: { Authorization: `Bearer ${stripeKey}` },
+  });
+  const pricePayload = await priceResponse.json().catch(() => ({}));
+  const monthlyPrice = Array.isArray(pricePayload?.data)
+    ? pricePayload.data.find((price: Record<string, unknown>) =>
+        price.active === true &&
+        price.lookup_key === priceLookupKey &&
+        price.unit_amount === 799 &&
+        price.currency === "usd" &&
+        (price.recurring as Record<string, unknown> | undefined)?.interval === "month" &&
+        (price.metadata as Record<string, unknown> | undefined)?.toby_plus === "1"
+      )
+    : null;
+
+  if (!priceResponse.ok || !monthlyPrice?.id) {
+    console.error("Toby $7.99 monthly Stripe price is missing or invalid", priceResponse.status);
+    return jsonResponse({ error: "Toby Plus checkout is being updated. Please try again shortly." }, 503, cors);
+  }
+
+  const randomSuffix = Array.from(crypto.getRandomValues(new Uint8Array(8)))
+    .map((byte) => String.fromCharCode(97 + (byte % 26)))
+    .join("");
+
   const form = new URLSearchParams();
   form.set("mode", "subscription");
+  form.set("integration_identifier", `toby_web_checkout_${randomSuffix}`);
   form.set("success_url", `${appUrl}/?billing=success`);
   form.set("cancel_url", `${appUrl}/?billing=cancelled`);
   form.set("client_reference_id", data.user.id);
   form.set("customer_email", data.user.email || "");
-  form.set("line_items[0][price]", priceId);
+  form.set("line_items[0][price]", String(monthlyPrice.id));
   form.set("line_items[0][quantity]", "1");
   form.set("metadata[user_id]", data.user.id);
   form.set("subscription_data[metadata][user_id]", data.user.id);

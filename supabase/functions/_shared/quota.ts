@@ -1,5 +1,5 @@
 /**
- * Free-trial lifetime and Toby Plus monthly search-allowance bookkeeping.
+ * Monthly Free and Toby Plus allowances, plus the owner's lifetime usage counter.
  *
  * The counting itself happens inside Postgres (`reserve_search_quota`) so two
  * concurrent searches can never both take the last free search. This module
@@ -18,7 +18,8 @@ export interface QuotaSnapshot {
   periodStart: string;
   /** First day of the next calendar month (UTC), ISO date. */
   periodEnd: string | null;
-  periodType: 'lifetime' | 'monthly';
+  periodType: 'lifetime' | 'monthly' | 'trial';
+  unlimited: boolean;
 }
 
 function asNumber(value: unknown, fallback = 0): number {
@@ -49,15 +50,17 @@ export function normalizeQuota(raw: unknown): QuotaSnapshot | null {
     remaining,
     periodStart: asDate(record.period_start ?? record.periodStart),
     periodEnd: record.periodEnd == null && record.period_end == null ? null : asDate(record.period_end ?? record.periodEnd),
-    periodType: record.periodType === 'lifetime' ? 'lifetime' : 'monthly',
+    periodType: record.periodType === 'lifetime' ? 'lifetime' : record.periodType === 'trial' ? 'trial' : 'monthly',
+    unlimited: record.unlimited === true,
   };
 }
 
 export async function readQuota(
   client: SupabaseClient,
   userId: string,
+  isOwner = false,
 ): Promise<QuotaSnapshot | null> {
-  const { data, error } = await client.rpc("get_search_quota", { p_user_id: userId });
+  const { data, error } = await client.rpc("get_search_quota", { p_user_id: userId, p_is_owner: isOwner });
   if (error) return null;
   return normalizeQuota(data);
 }
@@ -74,8 +77,9 @@ export interface Reservation {
 export async function reserveSearch(
   client: SupabaseClient,
   userId: string,
+  isOwner = false,
 ): Promise<Reservation> {
-  const { data, error } = await client.rpc("reserve_search_quota", { p_user_id: userId });
+  const { data, error } = await client.rpc("reserve_search_quota", { p_user_id: userId, p_is_owner: isOwner });
   if (error) throw new Error(`quota reservation failed: ${error.message}`);
   const quota = normalizeQuota(data);
   if (!quota) throw new Error("quota reservation returned no data");
@@ -94,8 +98,9 @@ export async function releaseSearch(
   client: SupabaseClient,
   userId: string,
   plan: PlanId,
+  isOwner = false,
 ): Promise<QuotaSnapshot | null> {
-  const { data, error } = await client.rpc("release_search_quota", { p_user_id: userId, p_plan: plan });
+  const { data, error } = await client.rpc("release_search_quota", { p_user_id: userId, p_plan: plan, p_is_owner: isOwner });
   if (error) throw new Error(`quota release failed: ${error.message}`);
   return normalizeQuota(data);
 }
@@ -106,8 +111,10 @@ export interface QuotaView {
   used: number;
   remaining: number;
   periodStart: string;
-  periodEnd: string;
+  periodEnd: string | null;
+  periodType: 'lifetime' | 'monthly' | 'trial';
   canSearch: boolean;
+  unlimited: boolean;
 }
 
 export function toQuotaView(quota: QuotaSnapshot): QuotaView {
@@ -118,6 +125,8 @@ export function toQuotaView(quota: QuotaSnapshot): QuotaView {
     remaining: quota.remaining,
     periodStart: quota.periodStart,
     periodEnd: quota.periodEnd,
-    canSearch: quota.remaining > 0,
+    periodType: quota.periodType,
+    canSearch: quota.unlimited || quota.remaining > 0,
+    unlimited: quota.unlimited,
   };
 }

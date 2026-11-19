@@ -51,6 +51,8 @@ interface TavilyResult {
   title: string;
   url: string;
   content: string;
+  /** Full extracted page content when Tavily can retrieve it. */
+  raw_content?: string | null;
   score?: number;
 }
 
@@ -91,6 +93,7 @@ interface DealResult {
   verificationNote: string;
   expirationDate?: string;
   offerType?: string;
+  offerDetails?: string[];
 }
 
 interface QueryParts {
@@ -106,7 +109,7 @@ const PILLAR_CONFIG = [
     pillar: "A",
     label: "Coupons & Cash-Back",
     query: ({ term, stores }: QueryParts) =>
-      `${term} coupon code promo code discount ${stores} ${SEARCH_YEAR}`,
+      `${term} coupon code promo code discount Groupon deal terms ${stores} ${SEARCH_YEAR}`,
   },
   {
     pillar: "B",
@@ -213,6 +216,27 @@ function extractMerchant(
 // ---------------------------------------------------------------------------
 // Offer type detection
 // ---------------------------------------------------------------------------
+
+/** Pull concise, actionable restrictions and eligibility details from the source. */
+function extractOfferDetails(content: string): string[] {
+  const sentences = content
+    .split(/\n+|(?<=[.!?])\s+/)
+    .map((part) => part.replace(/\s+/g, " ").trim())
+    .filter((part) => part.length >= 18 && part.length <= 260);
+  const evidence = /minimum purchase|minimum order|orders? over|new customers?|first[- ]time|first order|one per customer|limit(?:ed)? to|while supplies last|participating (?:locations|stores)|online only|in[- ]store only|excludes?|not valid|cannot be combined|cannot be used|subscription|required|membership|required|delivery only|pickup only|valid (?:from|through|until)|expires?\b|redeem(?:able)? (?:online|in store)|promo code|coupon code/i;
+  const seen = new Set<string>();
+  const details: string[] = [];
+  for (const sentence of sentences) {
+    if (!evidence.test(sentence)) continue;
+    const clean = sentence.replace(/^[-*•\s]+/, "").trim();
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    details.push(clean);
+    if (details.length === 3) break;
+  }
+  return details;
+}
 
 function detectOfferType(content: string): string | undefined {
   const lower = content.toLowerCase();
@@ -482,13 +506,13 @@ function assessVerification(
   if (contentLower.includes("deal") || contentLower.includes("offer") || contentLower.includes("discount")) {
     return {
       label: "unverified",
-      note: "Page mentions deals or offers but no specific deal details could be extracted. Check the source link to see if a current offer is available.",
+      note: "Page mentions deals or offers, but Toby could not extract enough detail to confirm a current offer.",
     };
   }
 
   return {
     label: "unverified",
-    note: "No specific deal details found in the source content. This may be a general information page rather than an active offer. Check the link to verify.",
+    note: "Toby could not extract enough detail to confirm an active offer from this source.",
   };
 }
 
@@ -572,7 +596,11 @@ function buildSteps(
     return steps;
   }
 
-  steps.push(`Click the source link to visit ${hostname} and review the offer.`);
+  if (hasPromoCode) {
+    steps.push("Use the revealed code in the merchant’s discount or promo-code field.");
+    steps.push("Check that the advertised savings appear in your order total before paying.");
+    return steps;
+  }
 
   if (offerType === "Rebate") {
     steps.push("Check the rebate eligibility requirements and purchase window.");
@@ -582,17 +610,13 @@ function buildSteps(
     steps.push("Sign up for the store's loyalty or rewards program if you haven't already.");
     steps.push("Check if the offer requires a minimum purchase or specific item.");
     steps.push("Complete your purchase using your loyalty account to earn the bonus.");
-  } else if (hasPromoCode) {
-    steps.push(`Add your items to the cart and proceed to checkout.`);
-    steps.push("Reveal the promo code on this card, then enter it in the discount field.");
-    steps.push("Verify the discount is applied before completing your purchase.");
   } else if (offerType === "BOGO") {
     steps.push("Add two qualifying items to your cart.");
     steps.push("The discount should apply automatically at checkout — verify before completing.");
   } else {
-    steps.push("Review the offer details and check if it's still active.");
-    steps.push("Follow the on-site instructions to redeem the deal.");
-    steps.push("Confirm the discount or offer is applied before completing your purchase.");
+    steps.push("Check the offer conditions Toby extracted and confirm the offer is still active.");
+    steps.push("Apply the offer through the merchant’s stated redemption method.");
+    steps.push("Confirm the discount appears in your order total before paying.");
   }
 
   return steps;
@@ -741,6 +765,7 @@ async function extractDealFromResult(
       ? extractedCode
       : undefined;
   const offerType = detectOfferType(content);
+  const offerDetails = extractOfferDetails(content);
 
   // Do not return a business listing or generic article as a savings deal.
   // For coupon, local-deal, and rebate searches, require an actual savings
@@ -832,6 +857,7 @@ async function extractDealFromResult(
     verificationNote: verification.note,
     expirationDate,
     offerType,
+    offerDetails,
   };
 }
 
@@ -861,8 +887,15 @@ async function searchPillar(
     body: JSON.stringify({
       api_key: tavilyKey,
       query: searchQuery,
-      search_depth: "advanced",
-      max_results: 5,
+      // Spend the deeper retrieval budget where exact deal terms matter most.
+      // Coupon/code and local-offer searches get page text; broader advice and
+      // rebate discovery stay lightweight to keep shared API costs controlled.
+      search_depth: pillarConfig.pillar === "A" ? "advanced" : "basic",
+      max_results: pillarConfig.pillar === "A" || pillarConfig.pillar === "B" ? 5 : 3,
+      include_raw_content:
+        pillarConfig.pillar === "A" || pillarConfig.pillar === "B"
+          ? "markdown"
+          : false,
       include_answer: true,
     }),
   });
@@ -874,10 +907,18 @@ async function searchPillar(
   const data = (await response.json()) as TavilyResponse;
   const deals: DealResult[] = [];
 
-  for (let i = 0; i < (data.results || []).length; i++) {
-    if (!isRelevant(data.results[i], term, pillarConfig.pillar)) continue;
+  // Prefer the extracted page body, but retain the search snippet as a fallback.
+  // Cap the text sent through extraction so unusually long pages cannot overwhelm
+  // a single search request or make deal parsing unnecessarily expensive.
+  const sourceResults = (data.results || []).map((result) => ({
+    ...result,
+    content: (result.raw_content || result.content || "").trim().slice(0, 18000),
+  }));
+
+  for (let i = 0; i < sourceResults.length; i++) {
+    if (!isRelevant(sourceResults[i], term, pillarConfig.pillar)) continue;
     const deal = await extractDealFromResult(
-      data.results[i],
+      sourceResults[i],
       term,
       pillarConfig.pillar,
       pillarConfig.label,
@@ -965,6 +1006,8 @@ Deno.serve(async (req: Request) => {
         cors,
       );
     }
+    // Owner status comes only from the email on the JWT validated above.
+    const isOwner = user.email?.trim().toLowerCase() === "daltone8y@gmail.com";
 
     // 2. A completed profile is required before a search may spend a credit.
     //    Street address and ZIP stay optional, so privacy is never a paywall.
@@ -1055,12 +1098,12 @@ Deno.serve(async (req: Request) => {
     const areaLabel = describeUserArea(userLocation);
     const location = areaLabel ? `near ${areaLabel}` : "near me";
 
-    // 4. Claim one search from the account's free lifetime trial or this month's Plus allowance BEFORE any paid Tavily
+    // 4. Claim one search from the account's monthly Free or Plus allowance BEFORE any paid Tavily
     //    call. The Postgres function is atomic, so two tabs cannot both spend
     //    the same last search.
     let reservation: Reservation;
     try {
-      reservation = await reserveSearch(supabase, user.id);
+      reservation = await reserveSearch(supabase, user.id, isOwner);
     } catch (quotaError) {
       console.error(
         "quota reservation failed",
@@ -1079,7 +1122,9 @@ Deno.serve(async (req: Request) => {
         {
           error: quota
             ? quota.plan === "free"
-              ? "You've used your five free searches. Subscribe to Toby Plus for 50 searches each month."
+              ? quota.periodType === "trial"
+                ? "Your 7-day trial has ended or all 10 trial searches have been used. No charge has been made. Subscribe to Toby Plus for $7.99/month and 50 searches each month."
+                : "You've used all five free searches this month. Your allowance resets next month. Subscribe to Toby Plus for 50 searches each month."
               : `You've used all ${quota.limit} searches your plan includes this month.`
             : "You've used all your searches for this allowance.",
           code: "search_limit_reached",
@@ -1097,7 +1142,7 @@ Deno.serve(async (req: Request) => {
       if (!charged) return;
       charged = false;
       try {
-        await releaseSearch(supabase, user.id, reservation.quota.plan);
+        await releaseSearch(supabase, user.id, reservation.quota.plan, isOwner);
       } catch (releaseError) {
         console.error(
           "quota release failed",
@@ -1117,7 +1162,7 @@ Deno.serve(async (req: Request) => {
           stores,
           secret,
           user.id,
-          reservation.quota.plan === "free" && reservation.quota.used <= 5,
+          isOwner || (reservation.quota.plan === "free" && reservation.quota.used <= 5),
           effectiveZip,
           favoriteStores,
           userLocation,
@@ -1181,7 +1226,7 @@ Deno.serve(async (req: Request) => {
     } else if (dealsWithSavings.length > 0) {
       summary = `Toby found ${dedupedDeals.length} result${dedupedDeals.length === 1 ? "" : "s"} for "${term}" across ${pillarsWithResults.length} savings categor${pillarsWithResults.length === 1 ? "y" : "ies"}. ${dealsWithSavings.length} include specific savings amounts totaling $${totalSavings.toFixed(2)}${verifiedCount > 0 ? `, and ${verifiedCount} have verified offer details` : ""}. Always verify offers are still active before purchasing.`;
     } else {
-      summary = `Toby found ${dedupedDeals.length} result${dedupedDeals.length === 1 ? "" : "s"} for "${term}" across ${pillarsWithResults.length} savings categor${pillarsWithResults.length === 1 ? "y" : "ies"}. No specific dollar savings amounts were found in the sources — click through to each link to check current pricing and offers. Always verify deals are still active before purchasing.`;
+      summary = `Toby found ${dedupedDeals.length} possible offer${dedupedDeals.length === 1 ? "" : "s"} for "${term}" across ${pillarsWithResults.length} savings categor${pillarsWithResults.length === 1 ? "y" : "ies"}, but could not confirm a specific dollar savings amount from the available page content. Toby will show the details it could extract; offers should be confirmed before purchase.`;
     }
 
     const searchQueries: Record<string, string> = {};
@@ -1194,17 +1239,15 @@ Deno.serve(async (req: Request) => {
       await refund();
     }
 
-    const quotaSnapshot = charged ? reservation.quota : await readQuota(supabase, user.id);
+    const quotaSnapshot = charged ? reservation.quota : await readQuota(supabase, user.id, isOwner);
     const quota = quotaSnapshot ? toQuotaView(quotaSnapshot) : null;
-    const limitNotice = quota
+    const limitNotice = quota && !quota.unlimited
       ? quota.remaining === 0
-        ? quota.periodType === "lifetime"
-          ? "That was your fifth free search. Subscribe to Toby Plus for 50 searches each month."
-          : `That was your last search this month. Your allowance resets on ${quota.periodEnd}.`
+        ? quota.plan === "free"
+          ? `That was your last free search this month. Your allowance resets on ${quota.periodEnd}.`
+          : `That was your last Toby Plus search this month. Your allowance resets on ${quota.periodEnd}.`
         : isApproachingLimit(quota.plan, quota.remaining)
-          ? quota.periodType === "lifetime"
-            ? `You have ${quota.remaining} of your 5 free searches left.`
-            : `You have ${quota.remaining} of ${quota.limit} searches left this month.`
+          ? `You have ${quota.remaining} of ${quota.limit} searches left this month.`
           : null
       : null;
 

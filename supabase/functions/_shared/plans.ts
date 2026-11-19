@@ -31,8 +31,8 @@ export const PLUS_PLAN: PlanDefinition = {
   id: "plus",
   label: "Toby Plus",
   monthlySearches: 50,
-  monthlyPriceCents: 499,
-  annualPriceCents: 3999,
+  monthlyPriceCents: 799,
+  annualPriceCents: null,
 };
 
 export const PLANS: Record<PlanId, PlanDefinition> = {

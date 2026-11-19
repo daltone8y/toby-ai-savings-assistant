@@ -85,12 +85,12 @@ export function PaywallModal({ trigger, onClose, onUnlocked, onCheckoutStart }: 
         </div>
         <div className="p-6">
           <div className="text-center mb-5">
-            <p className="text-slate-300 text-sm mb-2">Get 50 deal searches every month.</p>
+            <p className="text-slate-300 text-sm mb-2">Your 7-day trial includes 10 searches. No credit card required and no automatic charge.</p>
             <div className="flex items-baseline justify-center gap-1">
-              <span className="text-5xl font-bold text-emerald-400">$4.99</span>
+              <span className="text-5xl font-bold text-emerald-400">$7.99</span>
               <span className="text-slate-500 text-sm">/ month</span>
             </div>
-            <p className="text-xs text-slate-500 mt-2">Cancel anytime. Free accounts include 5 successful searches total — once per account.</p>
+            <p className="text-xs text-slate-500 mt-2">Cancel anytime. After your trial, choose whether to subscribe. Toby Plus includes 50 successful searches each month for $7.99/month.</p>
           </div>
           <ul className="space-y-2.5 mb-6">
             {['50 successful searches per calendar month', 'Search coupons, local deals, rebates and savings strategies', 'Your monthly allowance is tracked on your Toby account'].map(feature => (
@@ -101,7 +101,7 @@ export function PaywallModal({ trigger, onClose, onUnlocked, onCheckoutStart }: 
             ))}
           </ul>
           <button onClick={() => void handleSubscribe()} disabled={busy} className="flex items-center justify-center gap-2 w-full bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-900 font-bold py-3.5 rounded-xl transition-all">
-            {busy ? <LoaderCircle className="w-4 h-4 animate-spin" /> : <>Subscribe — $4.99/month <ExternalLink className="w-4 h-4" /></>}
+            {busy ? <LoaderCircle className="w-4 h-4 animate-spin" /> : <>Subscribe — $7.99/month <ExternalLink className="w-4 h-4" /></>}
           </button>
 
           <div className="mt-5 border-t border-slate-800 pt-4">
