@@ -3,7 +3,7 @@
  *
  * What it does (all idempotent — safe to re-run):
  *   1. Ensures the "Toby Plus" product exists.
- *   2. Ensures the $4.99/month Toby Plus recurring price exists.
+ *   2. Ensures the $7.99/month Toby Plus recurring price exists.
  *   3. Extends the existing stripe-webhook endpoint with subscription lifecycle
  *      events used to grant and expire Plus access.
  *
@@ -38,7 +38,7 @@ interface PlanSpec {
 const MONTHLY_PLAN: PlanSpec = {
   key: "toby_plus_monthly",
   interval: "month",
-  amount: 499,
+  amount: 799,
   nickname: "Toby Plus Monthly",
 };
 
