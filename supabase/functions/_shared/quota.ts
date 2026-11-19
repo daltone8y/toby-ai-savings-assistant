@@ -99,8 +99,14 @@ export async function releaseSearch(
   userId: string,
   plan: PlanId,
   isOwner = false,
+  periodStart: string | null = null,
 ): Promise<QuotaSnapshot | null> {
-  const { data, error } = await client.rpc("release_search_quota", { p_user_id: userId, p_plan: plan, p_is_owner: isOwner });
+  const { data, error } = await client.rpc("release_search_quota", {
+    p_user_id: userId,
+    p_plan: plan,
+    p_is_owner: isOwner,
+    p_period_start: periodStart,
+  });
   if (error) throw new Error(`quota release failed: ${error.message}`);
   return normalizeQuota(data);
 }
