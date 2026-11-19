@@ -62,6 +62,51 @@ begin
 end;
 $$;
 
+
+-- New accounts receive exactly one trial row, and the trial starts at the
+-- first search attempt. Failed searches can refund usage without restarting time.
+do $
+declare
+ trial_id uuid:='00000000-0000-4000-8000-000000000004';
+ v jsonb;
+ i integer;
+begin
+ insert into auth.users(id,email) values(trial_id,'trial-test@example.invalid');
+ v:=public.get_search_quota(trial_id,false);
+ if v->>'periodType'<>'trial' or (v->>'limit')::int<>10 or (v->>'remaining')::int<>10
+ then raise exception 'New account trial did not initialize: %',v; end if;
+ for i in 1..10 loop
+  v:=public.reserve_search_quota(trial_id,false);
+  if (v->>'allowed')::boolean is distinct from true
+    or (v->>'used')::int<>i or (v->>'remaining')::int<>10-i
+  then raise exception 'Trial search % failed: %',i,v; end if;
+ end loop;
+ v:=public.reserve_search_quota(trial_id,false);
+ if (v->>'allowed')::boolean is distinct from false
+ then raise exception 'Trial 11th search was allowed: %',v; end if;
+ perform public.release_search_quota(trial_id,'free',false);
+ select to_jsonb(t) into v from public.toby_trials t where user_id=trial_id;
+ if (v->>'used')::int<>9 then raise exception 'Trial refund did not decrement usage: %',v; end if;
+ update public.toby_trials set expires_at=now()-interval '1 second' where user_id=trial_id;
+ v:=public.get_search_quota(trial_id,false);
+ if (v->>'remaining')::int<>0 then raise exception 'Expired trial still has searches: %',v; end if;
+ v:=public.reserve_search_quota(trial_id,false);
+ if (v->>'allowed')::boolean is distinct from false then raise exception 'Expired trial allowed a search: %',v; end if;
+end;
+$;
+
+begin;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000004',true);
+select set_config('request.jwt.claims','{"sub":"00000000-0000-4000-8000-000000000004","email":"trial-test@example.invalid","role":"authenticated"}',true);
+set local role authenticated;
+do $ declare v jsonb; begin
+ v:=public.get_my_quota();
+ if (v->>'periodType')<>'trial' or (v->>'limit')::int<>10 or (v->>'remaining')::int<>0
+ then raise exception 'Trial authenticated quota read failed: %',v; end if;
+end $;
+reset role;
+rollback;
+
 -- The browser-facing quota RPC must expose only the signed-in user's own counter.
 begin;
 select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000003',true);
