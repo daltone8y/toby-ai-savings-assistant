@@ -54,6 +54,7 @@ assert.match(paywall, /\$7\.99/);
 assert.match(paywall, /50 successful searches each month/);
 assert.match(cors, /https:\/\/tobydigsdeals\.com/);
 assert.match(cors, /https:\/\/feature-personalized-member\.toby-ai-savings-assistant\.pages\.dev/);
+assert.match(cors, /https:\/\/feature-toby-family-beta-trial\.toby-ai-savings-assistant\.pages\.dev/);
 
 assert.match(checkout, /form\.set\("mode", "subscription"\)/);
 assert.match(checkout, /alreadyHasPaidAccess/);
