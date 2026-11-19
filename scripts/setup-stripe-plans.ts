@@ -116,23 +116,32 @@ async function ensureProduct(): Promise<string> {
 
 async function ensurePrice(productId: string, spec: PlanSpec): Promise<string> {
   const found = await stripe(`/prices?limit=100&lookup_keys[]=${spec.key}&active=true`);
-  const existing = (found?.data ?? [])[0];
-  if (existing?.id) {
-    console.log(`  price ${spec.key}: reusing ${existing.id}`);
-    return existing.id;
+  const existingPrices = found?.data ?? [];
+  const matching = existingPrices.find(
+    (price: any) => price?.unit_amount === spec.amount &&
+      price?.recurring?.interval === spec.interval &&
+      price?.product === productId,
+  );
+  if (matching?.id) {
+    console.log(`  price ${spec.key}: reusing matching ${matching.id}`);
+    return matching.id;
   }
-  const created = await stripe("/prices", {
-    method: "POST",
-    form: {
-      product: productId,
-      currency: CURRENCY,
-      unit_amount: String(spec.amount),
-      nickname: spec.nickname,
-      lookup_key: spec.key,
-      "recurring[interval]": spec.interval,
-      [`metadata[${MARKER}]`]: "1",
-    },
-  });
+
+  // If the lookup key currently points at an older price, transfer the key
+  // to the new price. Existing subscribers keep their original price; only
+  // future checkouts use the new amount.
+  const form: Record<string, string> = {
+    product: productId,
+    currency: CURRENCY,
+    unit_amount: String(spec.amount),
+    nickname: spec.nickname,
+    "recurring[interval]": spec.interval,
+    [`metadata[${MARKER}]`]: "1",
+  };
+  if (existingPrices.length > 0) form.transfer_lookup_key = "true";
+  else form.lookup_key = spec.key;
+
+  const created = await stripe("/prices", { method: "POST", form });
   console.log(`  price ${spec.key}: created ${created.id}`);
   return created.id;
 }
