@@ -81,6 +81,9 @@ const corsSource = readFileSync(new URL('../supabase/functions/_shared/cors.ts',
 assert.ok(appSource.includes('quota={quota}'), 'the paywall must receive the current account quota');
 assert.ok(modalSource.includes("quota?.periodType === 'trial'"), 'trial copy must depend on the actual account quota');
 assert.ok(modalSource.includes('No charge has been made'), 'trial exhaustion must say there was no automatic charge');
+assert.ok(modalSource.includes("trigger.type !== 'search'"), 'non-search paywall actions must not be described as exhausted search quotas');
+assert.ok(modalSource.includes('This action is included with Toby Plus'), 'QR/email/promo paywalls must explain the Plus feature gate without implying searches ran out');
+assert.ok(modalSource.includes('Your remaining search allowance is unchanged'), 'non-search paywall actions must not consume another search');
 assert.ok(!modalSource.includes('Your 7-day trial includes 10 searches'), 'existing accounts must not be promised a trial they cannot claim');
 assert.ok(accessSource.includes('7 days and up to 10 searches'), 'new accounts must see the one-time trial terms before signup');
 assert.ok(accessSource.includes('No card required'), 'the trial must not require payment details');
