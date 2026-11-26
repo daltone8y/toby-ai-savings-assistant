@@ -3,7 +3,7 @@
  *
  * Kept free of Deno/Node APIs so the same numbers are used by the edge
  * functions and by the local check scripts. Prices live in Stripe; these
- * constants only mirror the marketing copy and the allowance.
+ * constants mirror the approved offer and allowance.
  */
 
 export type PlanId = "free" | "plus";
@@ -11,7 +11,7 @@ export type PlanId = "free" | "plus";
 export interface PlanDefinition {
   id: PlanId;
   label: string;
-  /** Successful searches included (free is lifetime; Plus is monthly). */
+  /** Successful searches included per calendar month. */
   monthlySearches: number;
   /** Price in US cents per month (null for the free plan). */
   monthlyPriceCents: number | null;
@@ -32,7 +32,7 @@ export const PLUS_PLAN: PlanDefinition = {
   label: "Toby Plus",
   monthlySearches: 50,
   monthlyPriceCents: 799,
-  annualPriceCents: null,
+  annualPriceCents: 5999,
 };
 
 export const PLANS: Record<PlanId, PlanDefinition> = {
