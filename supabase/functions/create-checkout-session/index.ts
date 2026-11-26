@@ -109,6 +109,10 @@ Deno.serve(async (req: Request) => {
   form.set("metadata[billing_interval]", interval);
   form.set("subscription_data[metadata][user_id]", data.user.id);
   form.set("subscription_data[metadata][billing_interval]", interval);
+  // Enable Stripe Tax at checkout and require a billing address so Stripe can
+  // determine the customer's tax location. Tax is added on top of the plan price.
+  form.set("automatic_tax[enabled]", "true");
+  form.set("billing_address_collection", "required");
   form.set("allow_promotion_codes", "true");
 
   const response = await fetch("https://api.stripe.com/v1/checkout/sessions", {
