@@ -30,17 +30,25 @@ const CURRENCY = "usd";
 
 interface PlanSpec {
   key: string;
-  interval: "month";
+  interval: "month" | "year";
   amount: number;
   nickname: string;
 }
 
-const MONTHLY_PLAN: PlanSpec = {
-  key: "toby_plus_monthly",
-  interval: "month",
-  amount: 799,
-  nickname: "Toby Plus Monthly",
-};
+const PLANS: PlanSpec[] = [
+  {
+    key: "toby_plus_monthly",
+    interval: "month",
+    amount: 799,
+    nickname: "Toby Plus Monthly",
+  },
+  {
+    key: "toby_plus_annual",
+    interval: "year",
+    amount: 5999,
+    nickname: "Toby Plus Annual",
+  },
+];
 
 /** Events the webhook needs to grant, extend and expire Plus access. */
 const WEBHOOK_EVENTS = [
@@ -120,6 +128,7 @@ async function ensurePrice(productId: string, spec: PlanSpec): Promise<string> {
   const matching = existingPrices.find(
     (price: any) => price?.unit_amount === spec.amount &&
       price?.recurring?.interval === spec.interval &&
+      price?.recurring?.interval_count === 1 &&
       price?.product === productId &&
       price?.metadata?.[MARKER] === "1",
   );
@@ -188,16 +197,17 @@ async function main(): Promise<void> {
   }
   console.log(`  key: ${STRIPE_KEY.slice(0, 7)}... (test mode)`);
 
-  section("Toby Plus monthly recurring price");
+  section("Toby Plus monthly and annual recurring prices");
   const productId = await ensureProduct();
-  const monthlyPriceId = await ensurePrice(productId, MONTHLY_PLAN);
+  const priceIds = await Promise.all(PLANS.map((plan) => ensurePrice(productId, plan)));
 
   section("Webhook events");
   await extendWebhook();
 
   section("Done — runtime configuration");
-  console.log(`  STRIPE_PRICE_MONTHLY=${monthlyPriceId}`);
-  console.log("  Add this Price ID to Supabase Edge Function secrets as STRIPE_PRICE_MONTHLY.");
+  console.log(`  STRIPE_PRICE_MONTHLY=${priceIds[0]}`);
+  console.log(`  STRIPE_PRICE_ANNUAL=${priceIds[1]}`);
+  console.log("  Checkout resolves the approved prices by lookup key; no secret update is required when lookup keys are set.");
   console.log("  Existing unrelated Stripe prices and payment links were left untouched.");
 }
 
