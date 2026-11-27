@@ -87,6 +87,7 @@ Deno.serve(async (req: Request) => {
         price.unit_amount === expectedAmount &&
         price.currency === "usd" &&
         (price.recurring as Record<string, unknown> | undefined)?.interval === interval &&
+        (price.recurring as Record<string, unknown> | undefined)?.interval_count === 1 &&
         (price.metadata as Record<string, unknown> | undefined)?.toby_plus === "1"
       )
     : null;
