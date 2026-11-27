@@ -9,16 +9,25 @@ Deno.serve(async (req: Request) => {
   const origin = req.headers.get("Origin");
   if (origin && !cors["Access-Control-Allow-Origin"]) return jsonResponse({ error: "Origin not allowed." }, 403, cors);
 
+  const requestBody = await req.json().catch(() => ({}));
+  const requestedInterval = requestBody?.interval;
+  if (requestedInterval !== undefined && requestedInterval !== "month" && requestedInterval !== "year") {
+    return jsonResponse({ error: "Choose monthly or annual billing." }, 400, cors);
+  }
+  const interval = requestedInterval === "year" ? "year" : "month";
   const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
   const anonKey = Deno.env.get("SUPABASE_ANON_KEY") || "";
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
   const stripeKey = Deno.env.get("STRIPE_SECRET_KEY") || "";
-  const priceLookupKey = (Deno.env.get("STRIPE_PRICE_LOOKUP_KEY") || "toby_plus_monthly").trim();
+  const monthlyLookupKey = (Deno.env.get("STRIPE_PRICE_MONTHLY_LOOKUP_KEY") || Deno.env.get("STRIPE_PRICE_LOOKUP_KEY") || "toby_plus_monthly").trim();
+  const annualLookupKey = (Deno.env.get("STRIPE_PRICE_ANNUAL_LOOKUP_KEY") || "toby_plus_annual").trim();
+  const lookupKey = interval === "year" ? annualLookupKey : monthlyLookupKey;
+  const expectedAmount = interval === "year" ? 5999 : 799;
   const appUrl = (Deno.env.get("TOBY_APP_URL") || "").replace(/\/+$/, "");
   const token = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
 
-  if (!supabaseUrl || !anonKey || !serviceKey || !stripeKey || !priceLookupKey || !appUrl) {
-    return jsonResponse({ error: "Monthly checkout is not configured yet." }, 503, cors);
+  if (!supabaseUrl || !anonKey || !serviceKey || !stripeKey || !lookupKey || !appUrl) {
+    return jsonResponse({ error: "Toby Plus checkout is not configured yet." }, 503, cors);
   }
   if (!token) return jsonResponse({ error: "Please sign in before subscribing." }, 401, cors);
 
@@ -62,30 +71,29 @@ Deno.serve(async (req: Request) => {
     );
   }
 
-  // Resolve the active price by lookup key in the current Stripe mode. This
-  // prevents a stale environment variable from charging an old $4.99 amount
-  // while the app advertises the approved $7.99 plan.
+  // Resolve the exact approved recurring price in the current Stripe mode.
+  // A stale or incorrectly priced lookup-key match must never be charged.
   const priceUrl = new URL("https://api.stripe.com/v1/prices");
-  priceUrl.searchParams.append("lookup_keys[]", priceLookupKey);
+  priceUrl.searchParams.append("lookup_keys[]", lookupKey);
   priceUrl.searchParams.set("active", "true");
   const priceResponse = await fetch(priceUrl.toString(), {
     headers: { Authorization: `Bearer ${stripeKey}` },
   });
   const pricePayload = await priceResponse.json().catch(() => ({}));
-  const monthlyPrice = Array.isArray(pricePayload?.data)
+  const selectedPrice = Array.isArray(pricePayload?.data)
     ? pricePayload.data.find((price: Record<string, unknown>) =>
         price.active === true &&
-        price.lookup_key === priceLookupKey &&
-        price.unit_amount === 799 &&
+        price.lookup_key === lookupKey &&
+        price.unit_amount === expectedAmount &&
         price.currency === "usd" &&
-        (price.recurring as Record<string, unknown> | undefined)?.interval === "month" &&
+        (price.recurring as Record<string, unknown> | undefined)?.interval === interval &&
         (price.metadata as Record<string, unknown> | undefined)?.toby_plus === "1"
       )
     : null;
 
-  if (!priceResponse.ok || !monthlyPrice?.id) {
-    console.error("Toby $7.99 monthly Stripe price is missing or invalid", priceResponse.status);
-    return jsonResponse({ error: "Toby Plus checkout is being updated. Please try again shortly." }, 503, cors);
+  if (!priceResponse.ok || !selectedPrice?.id) {
+    console.error(`Toby Plus ${interval} Stripe price is missing or invalid`, priceResponse.status);
+    return jsonResponse({ error: `Toby Plus ${interval === "year" ? "$59.99 annual" : "$7.99 monthly"} checkout is not configured yet. Please try again later.` }, 503, cors);
   }
 
   const randomSuffix = Array.from(crypto.getRandomValues(new Uint8Array(8)))
@@ -99,10 +107,12 @@ Deno.serve(async (req: Request) => {
   form.set("cancel_url", `${appUrl}/?billing=cancelled`);
   form.set("client_reference_id", data.user.id);
   form.set("customer_email", data.user.email || "");
-  form.set("line_items[0][price]", String(monthlyPrice.id));
+  form.set("line_items[0][price]", String(selectedPrice.id));
   form.set("line_items[0][quantity]", "1");
   form.set("metadata[user_id]", data.user.id);
+  form.set("metadata[billing_interval]", interval);
   form.set("subscription_data[metadata][user_id]", data.user.id);
+  form.set("subscription_data[metadata][billing_interval]", interval);
   form.set("allow_promotion_codes", "true");
 
   const response = await fetch("https://api.stripe.com/v1/checkout/sessions", {

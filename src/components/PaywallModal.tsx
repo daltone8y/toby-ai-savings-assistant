@@ -24,18 +24,22 @@ export function PaywallModal({ trigger, onClose, onUnlocked, onCheckoutStart, qu
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [legacyOpen, setLegacyOpen] = useState(false);
+  const [billingInterval, setBillingInterval] = useState<'month' | 'year'>('month');
 
   useEffect(() => {
     if (!trigger) return;
     setError(null);
     setBusy(false);
     setLegacyOpen(false);
+    setBillingInterval('month');
   }, [trigger]);
 
   if (!trigger) return null;
 
   const isTrial = quota?.plan === 'free' && quota?.periodType === 'trial';
   const isPlus = quota?.plan === 'plus';
+  const priceLabel = billingInterval === 'year' ? '$59.99' : '$7.99';
+  const intervalLabel = billingInterval === 'year' ? ' / year' : ' / month';
 
   const handleSubscribe = async () => {
     setBusy(true);
@@ -46,7 +50,7 @@ export function PaywallModal({ trigger, onClose, onUnlocked, onCheckoutStart, qu
       const { data: sessionData, error: sessionError } = await client.auth.getSession();
       if (sessionError || !sessionData.session) throw new Error('Please sign in again before subscribing.');
       const { data, error: checkoutError } = await client.functions.invoke('create-checkout-session', {
-        body: {},
+        body: { interval: billingInterval },
         headers: { Authorization: `Bearer ${sessionData.session.access_token}` },
       });
       if (checkoutError) throw checkoutError;
@@ -89,7 +93,7 @@ export function PaywallModal({ trigger, onClose, onUnlocked, onCheckoutStart, qu
         </div>
         <div className="p-6">
           <div className="text-center mb-5">
-            <p className="text-slate-300 text-sm mb-2">
+            <p className="text-slate-300 text-sm mb-3">
               {trigger.type !== 'search'
                 ? isPlus
                   ? 'Your Toby Plus plan is active. Refresh Toby and try this action again.'
@@ -102,14 +106,28 @@ export function PaywallModal({ trigger, onClose, onUnlocked, onCheckoutStart, qu
                       ? "You've used all 5 free searches for this month. You can choose Toby Plus if you'd like to continue."
                       : 'Your current free search allowance is used up. You can choose Toby Plus if you would like to continue.'}
             </p>
+            {!isPlus && (
+              <div className="grid grid-cols-2 gap-2 mb-4" aria-label="Choose billing interval">
+                <button type="button" onClick={() => setBillingInterval('month')} aria-pressed={billingInterval === 'month'} className={`rounded-xl border px-3 py-2.5 text-sm font-semibold transition-colors ${billingInterval === 'month' ? 'border-emerald-400 bg-emerald-500/15 text-emerald-300' : 'border-slate-700 text-slate-300 hover:border-slate-500'}`}>
+                  Monthly
+                  <span className="block text-xs font-normal opacity-80">$7.99 / month</span>
+                </button>
+                <button type="button" onClick={() => setBillingInterval('year')} aria-pressed={billingInterval === 'year'} className={`rounded-xl border px-3 py-2.5 text-sm font-semibold transition-colors ${billingInterval === 'year' ? 'border-emerald-400 bg-emerald-500/15 text-emerald-300' : 'border-slate-700 text-slate-300 hover:border-slate-500'}`}>
+                  Annual
+                  <span className="block text-xs font-normal opacity-80">$59.99 / year</span>
+                </button>
+              </div>
+            )}
             <div className="flex items-baseline justify-center gap-1">
-              <span className="text-5xl font-bold text-emerald-400">$7.99</span>
-              <span className="text-slate-500 text-sm">/ month</span>
+              <span className="text-5xl font-bold text-emerald-400">{isPlus ? '$7.99' : priceLabel}</span>
+              <span className="text-slate-500 text-sm">{isPlus ? '/ month' : intervalLabel}</span>
             </div>
             <p className="text-xs text-slate-500 mt-2">
               {isPlus
                 ? 'Your Toby Plus search allowance resets at the start of each calendar month.'
-                : 'Toby Plus includes 50 successful searches each month for $7.99/month. A subscription starts only after you choose Subscribe and complete Stripe Checkout; there is no automatic trial charge.'}
+                : billingInterval === 'year'
+                  ? '50 successful searches every month for $59.99 per year. Save $35.89 compared with monthly billing. Your subscription starts only after you choose Subscribe and complete Stripe Checkout.'
+                  : '50 successful searches every month for $7.99/month. Your subscription starts only after you choose Subscribe and complete Stripe Checkout; there is no automatic trial charge.'}
             </p>
           </div>
           <ul className="space-y-2.5 mb-6">
@@ -122,7 +140,7 @@ export function PaywallModal({ trigger, onClose, onUnlocked, onCheckoutStart, qu
           </ul>
           {!isPlus && (
             <button onClick={() => void handleSubscribe()} disabled={busy} className="flex items-center justify-center gap-2 w-full bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-900 font-bold py-3.5 rounded-xl transition-all">
-              {busy ? <LoaderCircle className="w-4 h-4 animate-spin" /> : <>Subscribe — $7.99/month <ExternalLink className="w-4 h-4" /></>}
+              {busy ? <LoaderCircle className="w-4 h-4 animate-spin" /> : <>Subscribe — {priceLabel}{billingInterval === 'year' ? '/year' : '/month'} <ExternalLink className="w-4 h-4" /></>}
             </button>
           )}
 
