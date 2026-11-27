@@ -108,11 +108,11 @@ export function PaywallModal({ trigger, onClose, onUnlocked, onCheckoutStart, qu
             </p>
             {!isPlus && (
               <div className="grid grid-cols-2 gap-2 mb-4" aria-label="Choose billing interval">
-                <button type="button" onClick={() => setBillingInterval('month')} aria-pressed={billingInterval === 'month'} className={`rounded-xl border px-3 py-2.5 text-sm font-semibold transition-colors ${billingInterval === 'month' ? 'border-emerald-400 bg-emerald-500/15 text-emerald-300' : 'border-slate-700 text-slate-300 hover:border-slate-500'}`}>
+                <button type="button" disabled={busy} onClick={() => setBillingInterval('month')} aria-pressed={billingInterval === 'month'} className={`rounded-xl border px-3 py-2.5 text-sm font-semibold transition-colors ${billingInterval === 'month' ? 'border-emerald-400 bg-emerald-500/15 text-emerald-300' : 'border-slate-700 text-slate-300 hover:border-slate-500'}`}>
                   Monthly
                   <span className="block text-xs font-normal opacity-80">$7.99 / month</span>
                 </button>
-                <button type="button" onClick={() => setBillingInterval('year')} aria-pressed={billingInterval === 'year'} className={`rounded-xl border px-3 py-2.5 text-sm font-semibold transition-colors ${billingInterval === 'year' ? 'border-emerald-400 bg-emerald-500/15 text-emerald-300' : 'border-slate-700 text-slate-300 hover:border-slate-500'}`}>
+                <button type="button" disabled={busy} onClick={() => setBillingInterval('year')} aria-pressed={billingInterval === 'year'} className={`rounded-xl border px-3 py-2.5 text-sm font-semibold transition-colors ${billingInterval === 'year' ? 'border-emerald-400 bg-emerald-500/15 text-emerald-300' : 'border-slate-700 text-slate-300 hover:border-slate-500'}`}>
                   Annual
                   <span className="block text-xs font-normal opacity-80">$59.99 / year</span>
                 </button>
