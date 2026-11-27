@@ -10,7 +10,11 @@ Deno.serve(async (req: Request) => {
   if (origin && !cors["Access-Control-Allow-Origin"]) return jsonResponse({ error: "Origin not allowed." }, 403, cors);
 
   const requestBody = await req.json().catch(() => ({}));
-  const interval = requestBody?.interval === "year" ? "year" : requestBody?.interval === "month" ? "month" : "month";
+  const requestedInterval = requestBody?.interval;
+  if (requestedInterval !== undefined && requestedInterval !== "month" && requestedInterval !== "year") {
+    return jsonResponse({ error: "Choose monthly or annual billing." }, 400, cors);
+  }
+  const interval = requestedInterval === "year" ? "year" : "month";
   const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
   const anonKey = Deno.env.get("SUPABASE_ANON_KEY") || "";
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
@@ -109,10 +113,6 @@ Deno.serve(async (req: Request) => {
   form.set("metadata[billing_interval]", interval);
   form.set("subscription_data[metadata][user_id]", data.user.id);
   form.set("subscription_data[metadata][billing_interval]", interval);
-  // Enable Stripe Tax at checkout and require a billing address so Stripe can
-  // determine the customer's tax location. Tax is added on top of the plan price.
-  form.set("automatic_tax[enabled]", "true");
-  form.set("billing_address_collection", "required");
   form.set("allow_promotion_codes", "true");
 
   const response = await fetch("https://api.stripe.com/v1/checkout/sessions", {
