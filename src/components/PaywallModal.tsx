@@ -118,10 +118,12 @@ export function PaywallModal({ trigger, onClose, onUnlocked, onCheckoutStart, qu
                 </button>
               </div>
             )}
-            <div className="flex items-baseline justify-center gap-1">
-              <span className="text-5xl font-bold text-emerald-400">{isPlus ? '$7.99' : priceLabel}</span>
-              <span className="text-slate-500 text-sm">{isPlus ? '/ month' : intervalLabel}</span>
-            </div>
+            {!isPlus && (
+              <div className="flex items-baseline justify-center gap-1">
+                <span className="text-5xl font-bold text-emerald-400">{priceLabel}</span>
+                <span className="text-slate-500 text-sm">{intervalLabel}</span>
+              </div>
+            )}
             <p className="text-xs text-slate-500 mt-2">
               {isPlus
                 ? 'Your Toby Plus search allowance resets at the start of each calendar month.'
