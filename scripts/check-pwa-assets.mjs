@@ -44,7 +44,9 @@ assert.match(worker, /url\.pathname === '\/config\.js'/);
 assert.match(worker, /PRIVATE_PATH\.test\(url\.pathname\)/);
 assert.match(worker, /request\.mode === 'navigate'/);
 assert.match(worker, /cache\.match\('\/'\)/);
-assert.doesNotMatch(worker, /\/config\.js['"]/);
+const shellAssets = worker.match(/const SHELL_ASSETS = \\[([\\s\\S]*?)\\];/)?.[1] ?? '';
+assert.doesNotMatch(shellAssets, /config\\.js/);
+assert.doesNotMatch(worker, /cache\\.(?:add|put)\\(\\s*['\"]\\/config\\.js/);
 assert.doesNotMatch(worker, /fetch\(['"]\/config\.js/);
 
 console.log('Toby PWA manifest, icons, production registration, and safe service-worker checks passed.');
