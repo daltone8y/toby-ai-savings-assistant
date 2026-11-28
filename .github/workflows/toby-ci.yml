@@ -74,3 +74,5 @@ jobs:
           docker exec "$POSTGRES_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d toby_test -f /tmp/quota-test-assertions.sql
       - name: Promo entitlement/paywall regression check
         run: npm run check:promo-paywall
+      - name: Active Plus billing label regression check
+        run: npm run check:annual-paywall
