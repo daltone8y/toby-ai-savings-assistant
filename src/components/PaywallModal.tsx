@@ -124,7 +124,7 @@ export function PaywallModal({ trigger, onClose, onUnlocked, onCheckoutStart, qu
                 <span className="text-slate-500 text-sm">{intervalLabel}</span>
               </div>
             )}
-            <p className="text-xs text-slate-500 mt-2">
+            <p className="text-xs text-slate-400 mt-2">
               {isPlus
                 ? 'Your Toby Plus search allowance resets at the start of each calendar month.'
                 : billingInterval === 'year'

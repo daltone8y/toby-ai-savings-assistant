@@ -16,6 +16,7 @@ assert.doesNotMatch(
 );
 assert.match(source, /Your Toby Plus plan is active/);
 assert.match(source, /Your Toby Plus search allowance resets at the start of each calendar month/);
+assert.match(source, /<p className="text-xs text-slate-400 mt-2">/, 'billing details must use readable contrast on the dark paywall');
 
 for (const billingInterval of ['month', 'year']) {
   const isPlus = true;
