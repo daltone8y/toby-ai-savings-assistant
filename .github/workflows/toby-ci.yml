@@ -76,3 +76,5 @@ jobs:
         run: npm run check:promo-paywall
       - name: Active Plus billing label regression check
         run: npm run check:annual-paywall
+      - name: Toby PWA asset and service-worker regression check
+        run: npm run check:pwa-assets
