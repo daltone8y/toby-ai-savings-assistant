@@ -44,9 +44,10 @@ assert.match(worker, /url\.pathname === '\/config\.js'/);
 assert.match(worker, /PRIVATE_PATH\.test\(url\.pathname\)/);
 assert.match(worker, /request\.mode === 'navigate'/);
 assert.match(worker, /cache\.match\('\/'\)/);
-const shellAssets = worker.match(/const SHELL_ASSETS = \\[([\\s\\S]*?)\\];/)?.[1] ?? '';
-assert.doesNotMatch(shellAssets, /config\\.js/);
-assert.doesNotMatch(worker, /cache\\.(?:add|put)\\(\\s*['\"]\\/config\\.js/);
+const shellAssets = worker.split('const SHELL_ASSETS = [')[1]?.split('];')[0] ?? '';
+assert.ok(!shellAssets.includes('/config.js'), 'runtime config must not be precached');
+assert.ok(!worker.includes("cache.add('/config.js'"), 'runtime config must never be cached');
+assert.ok(!worker.includes("cache.put('/config.js'"), 'runtime config must never be cached');
 assert.doesNotMatch(worker, /fetch\(['"]\/config\.js/);
 
 console.log('Toby PWA manifest, icons, production registration, and safe service-worker checks passed.');
