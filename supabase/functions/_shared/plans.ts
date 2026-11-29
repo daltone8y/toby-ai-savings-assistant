@@ -17,9 +17,6 @@ export const PLUS_PLAN: PlanDefinition = {
   id: "plus", label: "Toby Plus", monthlySearches: 50,
   monthlyPriceCents: 799, annualPriceCents: 5999,
 };
-export const ANNUAL_PROMO_SEARCHES = 60;
-export const ANNUAL_PROMO_BONUS_SEARCHES = 10;
-export const ANNUAL_PROMO_MONTHS = 12;
 export const PLANS: Record<PlanId, PlanDefinition> = { free: FREE_PLAN, plus: PLUS_PLAN };
 export function isPlanId(value: unknown): value is PlanId {
   return value === "free" || value === "plus";
