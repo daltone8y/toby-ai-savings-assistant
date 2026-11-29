@@ -47,10 +47,12 @@ function sign(payload: string, timestamp: number, secret = SECRET): string {
 function sessionEvent(
   overrides: Record<string, unknown> = {},
   type = 'checkout.session.completed',
+  livemode = true,
 ): string {
   return JSON.stringify({
     id: 'evt_test_1',
     type,
+    livemode,
     data: {
       object: {
         id: 'cs_test_a1B2c3D4e5F6g7H8',
@@ -159,6 +161,7 @@ async function main(): Promise<void> {
     const subscriptionBody = JSON.stringify({
       id: 'evt_subscription_created',
       type: 'customer.subscription.created',
+      livemode: true,
       data: {
         object: {
           id: 'sub_test_monthly_123',
@@ -194,6 +197,7 @@ async function main(): Promise<void> {
     const canceledBody = JSON.stringify({
       id: 'evt_subscription_deleted',
       type: 'customer.subscription.deleted',
+      livemode: true,
       data: {
         object: {
           id: 'sub_test_monthly_123',
@@ -216,6 +220,22 @@ async function main(): Promise<void> {
     check('subscription-deleted event is acknowledged', canceled.status === 200, JSON.stringify(canceled.body));
     check('canceled subscription keeps its paid-through date', canceled.body.current_period_end === new Date(periodEnd * 1000).toISOString());
     check('canceled subscription status is recorded', canceled.body.status === 'canceled');
+  }
+
+  // -------------------------------------------- production/test-mode isolation
+  section('Production webhook ignores signed test-mode events');
+  {
+    const testBody = sessionEvent({}, 'checkout.session.completed', false);
+    const { impl, calls } = stubFetch([{ status: 201 }]);
+    const result = await handleStripeWebhook(testBody, sign(testBody, nowSec), {
+      supabaseUrl: 'https://stub.supabase.co',
+      serviceRoleKey: 'service-role-key',
+      webhookSecret: SECRET,
+      fetchImpl: impl,
+      nowMs: now,
+    });
+    check('test-mode event is acknowledged and ignored', result.status === 200 && result.body.ignored === 'test_mode_event', JSON.stringify(result.body));
+    check('test-mode event writes no production rows', calls.length === 0, `writes: ${calls.length}`);
   }
 
   // -------------------------------------------------- happy path: paid -> key
