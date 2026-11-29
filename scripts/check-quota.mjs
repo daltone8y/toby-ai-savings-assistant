@@ -16,14 +16,15 @@ assert.match(migration, /Toby Free: 5 successful searches per UTC calendar month
 assert.match(migration, /Toby Plus: 50 successful searches per UTC calendar month/);
 assert.match(migration, /toby_owner_usage/);
 assert.match(migration, /lower\(btrim\(email\)\) = 'daltone8y@gmail.com'/);
-assert.match(migration, /security invoker set search_path = ''/i, 'browser quota lookup stays SECURITY INVOKER');
+assert.match(migration, /security invoker set search_path = ''/i);
 assert.match(migration, /revoke all on function public\.reserve_search_quota\(uuid, boolean\) from public, anon, authenticated/i);
 assert.match(migration, /grant execute on function public\.reserve_search_quota\(uuid, boolean\) to service_role/i);
 
 assert.match(plans, /monthlySearches: 5/);
-assert.match(plans, /monthlySearches: 50/);\nassert.match(plans, /ANNUAL_PROMO_SEARCHES = 60/);\nassert.match(plans, /ANNUAL_PROMO_BONUS_SEARCHES = 10/);\nassert.match(plans, /ANNUAL_PROMO_MONTHS = 12/);
+assert.match(plans, /monthlySearches: 50/);
 assert.match(plans, /monthlyPriceCents: 799/);
 assert.match(plans, /annualPriceCents: 5999/);
+assert.doesNotMatch(plans, /ANNUAL_PROMO_SEARCHES|60/);
 assert.match(quota, /p_is_owner: isOwner/);
 assert.match(quota, /unlimited: record\.unlimited === true/);
 assert.match(quota, /canSearch: quota\.unlimited \|\| quota\.remaining > 0/);
@@ -35,7 +36,11 @@ assert.match(search, /isOwner \|\| \(reservation\.quota\.plan === "free"/);
 assert.match(search, /five free searches this month/i);
 assert.match(app, /quota\.unlimited \?/);
 assert.match(app, /searches used · Unlimited access/);
-assert.match(paywall, /5 successful searches each calendar month/);\nassert.match(paywall, /50 searches\\/month/);\nassert.match(paywall, /60 searches\\/month/);\nassert.match(paywall, /\\$7\\.99/);\nassert.match(paywall, /\\$59\\.99/);
+assert.match(paywall, /5 successful searches each calendar month/);
+assert.match(paywall, /50 searches\/month/);
+assert.doesNotMatch(paywall, /60 searches|10 bonus searches|120 extra/);
+assert.match(paywall, /\$7\.99/);
+assert.match(paywall, /\$59\.99/);
 assert.match(cors, /https:\/\/tobydigsdeals\.com/);
 assert.match(cors, /https:\/\/feature-personalized-member\.toby-ai-savings-assistant\.pages\.dev/);
 
@@ -45,4 +50,4 @@ assert.match(webhook, /customer\.subscription\.created/);
 assert.match(webhook, /customer\.subscription\.updated/);
 assert.match(webhook, /customer\.subscription\.deleted/);
 
-console.log('monthly quota, owner entitlement, and subscription regression checks passed');
+console.log('Toby monthly quota, approved 50-search pricing, owner entitlement, and subscription regression checks passed');
