@@ -96,11 +96,11 @@ export function PaywallModal({ trigger, onClose, onUnlocked, onCheckoutStart }: 
               <button type="button" onClick={() => setBillingInterval('year')} className={`rounded-xl border p-3 text-left ${billingInterval === 'year' ? 'border-emerald-400 bg-emerald-500/10' : 'border-slate-700 bg-slate-900'}`}>
                 <span className="block text-xs text-emerald-300">Limited-time offer</span>
                 <span className="block text-2xl font-bold text-white">$59.99</span>
-                <span className="block text-xs text-slate-400">60 searches/month</span>
+                <span className="block text-xs text-slate-400">50 searches/month</span>
               </button>
             </div>
             {billingInterval === 'year' ? (
-              <p className="text-xs text-emerald-300 mt-2">12 months of 60 successful searches — 10 bonus searches each month (120 extra per year). Renews annually at $59.99; the bonus allowance is for the first 12 months only.</p>
+              <p className="text-xs text-emerald-300 mt-2">50 successful searches each calendar month. Billed annually at $59.99; renews annually, cancel anytime.</p>
             ) : (
               <p className="text-xs text-slate-400 mt-2">50 successful searches each calendar month. Billed monthly; cancel anytime.</p>
             )}
@@ -115,7 +115,7 @@ export function PaywallModal({ trigger, onClose, onUnlocked, onCheckoutStart }: 
             ))}
           </ul>
           <button onClick={() => void handleSubscribe(billingInterval)} disabled={busy} className="flex items-center justify-center gap-2 w-full bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-900 font-bold py-3.5 rounded-xl transition-all">
-            {busy ? <LoaderCircle className="w-4 h-4 animate-spin" /> : <>{billingInterval === 'year' ? 'Get 60 searches — $59.99/year' : 'Subscribe — $7.99/month'} <ExternalLink className="w-4 h-4" /></>}
+            {busy ? <LoaderCircle className="w-4 h-4 animate-spin" /> : <>{billingInterval === 'year' ? 'Get 50 searches/month — $59.99/year' : 'Subscribe — $7.99/month'} <ExternalLink className="w-4 h-4" /></>}
           </button>
 
           <div className="mt-5 border-t border-slate-800 pt-4">
