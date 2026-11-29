@@ -292,6 +292,13 @@ export async function handleStripeWebhook(
     return failure("Invalid JSON", 400);
   }
 
+  // This endpoint is deployed in production. A validly signed Stripe TEST event
+  // must never create or change a row in the production Supabase project.
+  // Acknowledge it after signature verification so Stripe does not retry it.
+  if (event.livemode !== true) {
+    return { status: 200, body: { received: true, ignored: "test_mode_event" } };
+  }
+
   const eventType = typeof event.type === "string" ? event.type : "";
   const data = event.data as { object?: Record<string, unknown> } | undefined;
   const object = data?.object ?? {};
