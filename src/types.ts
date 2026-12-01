@@ -59,7 +59,7 @@ export interface UserSettings {
 }
 
 export interface PaywallTrigger {
-  type: 'qr' | 'promo' | 'email' | 'search';
+  type: 'qr' | 'promo' | 'email' | 'search' | 'upgrade';
   dealId: string;
   /** Distinguishes repeated requests for the same deal/action pair. */
   nonce?: number;
