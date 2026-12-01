@@ -301,7 +301,18 @@ export default function App() {
               </span>
             )}
           </div>
-          <AccountMenu onSearchSettings={() => setSettingsOpen(true)} />
+          <div className="flex items-center gap-2">
+            {quota && quota.plan === 'free' && !quota.unlimited && (
+              <button
+                type="button"
+                onClick={() => requestPaywall({ type: 'upgrade', dealId: '' })}
+                className="rounded-lg bg-emerald-500 px-3 py-2 text-sm font-bold text-slate-950 transition-colors hover:bg-emerald-400"
+              >
+                Upgrade
+              </button>
+            )}
+            <AccountMenu onSearchSettings={() => setSettingsOpen(true)} />
+          </div>
         </div>
       </header>
 
