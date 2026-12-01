@@ -17,6 +17,7 @@ const TRIGGER_LABELS: Record<PaywallTrigger['type'], string> = {
   promo: 'Reveal Full Promo Code',
   email: 'Email This Deal',
   search: 'Continue Searching',
+  upgrade: 'Upgrade to Toby Plus',
 };
 
 export function PaywallModal({ trigger, onClose, onUnlocked, onCheckoutStart, quota }: PaywallModalProps) {
@@ -89,12 +90,16 @@ export function PaywallModal({ trigger, onClose, onUnlocked, onCheckoutStart, qu
             <Sparkles className="w-7 h-7 text-emerald-400" />
           </div>
           <h2 className="text-2xl font-bold text-white mb-1">Toby Plus</h2>
-          <p className="text-sm text-slate-400">{trigger.type === 'search' ? 'Your current search allowance is used up.' : <>You're trying to <span className="text-emerald-400 font-medium">{TRIGGER_LABELS[trigger.type]}</span></>}</p>
+          <p className="text-sm text-slate-400">{trigger.type === 'search' ? 'Your current search allowance is used up.' : trigger.type === 'upgrade' ? 'Choose Toby Plus whenever you are ready. Your free trial remains free until you subscribe.' : <>You're trying to <span className="text-emerald-400 font-medium">{TRIGGER_LABELS[trigger.type]}</span></>}</p>
         </div>
         <div className="p-6">
           <div className="text-center mb-5">
             <p className="text-slate-300 text-sm mb-3">
-              {trigger.type !== 'search'
+              {trigger.type === 'upgrade'
+                ? isTrial
+                  ? 'You can upgrade now without using all 10 trial searches. No card is required for the free trial, and no automatic trial charge will occur.'
+                  : 'Choose Toby Plus to get 50 successful searches every month.'
+                : trigger.type !== 'search'
                 ? isPlus
                   ? 'Your Toby Plus plan is active. Refresh Toby and try this action again.'
                   : 'This action is included with Toby Plus. Your remaining search allowance is unchanged.'
