@@ -2,7 +2,7 @@ interface TobyMascotProps { size?: number; className?: string; digging?: boolean
 export function TobyMascot({ size = 200, className = '', digging = false }: TobyMascotProps) {
   return (
     <img
-      src="https://github.com/user-attachments/assets/27f7313f-77ff-48d1-8252-d6d7853e3983"
+      src="https://github.com/user-attachments/assets/27f7313f-77ff-48d1-8252-d6d7853e3983?v=toby-20261203"
       width={size}
       height={size}
       className={className}
