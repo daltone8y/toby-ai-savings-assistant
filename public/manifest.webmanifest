@@ -1,17 +1,10 @@
 {
-  "name": "Toby AI Savings Assistant",
-  "short_name": "Toby",
-  "start_url": "/",
-  "scope": "/",
-  "display": "standalone",
-  "background_color": "#0f172a",
-  "theme_color": "#0f172a",
-  "icons": [
-    {
-      "src": "/toby-icon.webp",
-      "sizes": "512x512",
-      "type": "image/webp",
-      "purpose": "any"
-    }
-  ]
+  "name":"Toby AI Savings Assistant",
+  "short_name":"Toby",
+  "start_url":"/",
+  "scope":"/",
+  "display":"standalone",
+  "background_color":"#0f172a",
+  "theme_color":"#0f172a",
+  "icons":[{"src":"https://github.com/user-attachments/assets/27f7313f-77ff-48d1-8252-d6d7853e3983","sizes":"512x512","type":"image/webp","purpose":"any"}]
 }

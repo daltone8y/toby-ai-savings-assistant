@@ -2,11 +2,11 @@ interface TobyMascotProps { size?: number; className?: string; digging?: boolean
 export function TobyMascot({ size = 200, className = '', digging = false }: TobyMascotProps) {
   return (
     <img
-      src="/toby-mascot.webp"
+      src="https://github.com/user-attachments/assets/27f7313f-77ff-48d1-8252-d6d7853e3983"
       width={size}
       height={size}
       className={className}
-      alt="Toby, your AI savings detective"
+      alt="Toby, the savings detective dog"
       role="img"
       data-digging={digging ? "true" : "false"}
       loading="eager"
