@@ -222,6 +222,42 @@ async function main(): Promise<void> {
     check('canceled subscription status is recorded', canceled.body.status === 'canceled');
   }
 
+  // -------------------------------- Stripe's newer item-level billing date
+  {
+    const userId = '00000000-0000-4000-8000-000000000002';
+    const periodEnd = nowSec + 45 * 24 * 60 * 60;
+    const itemLevelBody = JSON.stringify({
+      id: 'evt_subscription_item_period_end',
+      type: 'customer.subscription.updated',
+      livemode: true,
+      data: {
+        object: {
+          id: 'sub_test_item_period_end',
+          customer: 'cus_test_item_period_end',
+          status: 'active',
+          cancel_at_period_end: false,
+          metadata: { user_id: userId },
+          items: { data: [{
+            current_period_end: periodEnd,
+            price: { id: 'price_test_annual', recurring: { interval: 'year' } },
+          }] },
+        },
+      },
+    });
+    const { impl, calls } = stubFetch([{ status: 201 }]);
+    const result = await handleStripeWebhook(itemLevelBody, sign(itemLevelBody, nowSec), {
+      supabaseUrl: 'https://stub.supabase.co',
+      serviceRoleKey: 'service-role-key',
+      webhookSecret: SECRET,
+      fetchImpl: impl,
+      nowMs: now,
+    });
+    const row = calls[0]?.body[0] ?? {};
+    check('new Stripe item-level period end is accepted', result.status === 200, JSON.stringify(result.body));
+    check('new Stripe item-level period end is saved', row.current_period_end === new Date(periodEnd * 1000).toISOString(), String(row.current_period_end));
+    check('new Stripe item-level annual price is preserved', row.billing_interval === 'year', String(row.billing_interval));
+  }
+
   // -------------------------------------------- production/test-mode isolation
   section('Production webhook ignores signed test-mode events');
   {

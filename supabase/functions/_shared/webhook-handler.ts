@@ -103,7 +103,10 @@ interface StripeSubscriptionLike {
   current_period_end?: unknown;
   cancel_at_period_end?: unknown;
   metadata?: { user_id?: unknown } | undefined;
-  items?: { data?: Array<{ price?: { id?: unknown; recurring?: { interval?: unknown } | null } }> };
+  items?: { data?: Array<{
+    current_period_end?: unknown;
+    price?: { id?: unknown; recurring?: { interval?: unknown } | null };
+  }> };
 }
 
 function describeSubscription(object: StripeSubscriptionLike): SubscriptionRow | null {
@@ -122,7 +125,9 @@ function describeSubscription(object: StripeSubscriptionLike): SubscriptionRow |
     billing_interval: intervalOf(price?.recurring?.interval),
     stripe_customer_id: str(object.customer),
     stripe_subscription_id: subscriptionId,
-    current_period_end: toIso(object.current_period_end),
+    // Stripe's newer API versions put the billing period on each item;
+    // retain the legacy subscription-level field as a compatibility fallback.
+    current_period_end: toIso(item?.current_period_end ?? object.current_period_end),
     cancel_at_period_end: object.cancel_at_period_end === true,
   };
 }
