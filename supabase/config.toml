@@ -22,3 +22,7 @@ verify_jwt = false
 
 [functions.create-checkout-session]
 verify_jwt = true
+
+
+[functions.create-customer-portal-session]
+verify_jwt = true
