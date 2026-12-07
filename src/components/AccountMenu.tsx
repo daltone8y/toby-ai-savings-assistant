@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ChevronDown, UserRound, Settings, LogOut, X, Users } from 'lucide-react';
+import { ChevronDown, UserRound, Settings, LogOut, X, Users, CreditCard } from 'lucide-react';
 import { FriendsPanel } from '@/components/FriendsPanel';
 import { getSupabaseClient } from '@/utils/supabase';
 
@@ -29,6 +29,7 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
   const [open, setOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [friendsOpen, setFriendsOpen] = useState(false);
+  const [openingPortal, setOpeningPortal] = useState(false);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [profileLoadFailed, setProfileLoadFailed] = useState(false);
@@ -207,6 +208,27 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
     }
   };
 
+  const manageSubscription = async () => {
+    setOpen(false);
+    if (!client) {
+      window.alert('Account services are unavailable. Please refresh and try again.');
+      return;
+    }
+    setOpeningPortal(true);
+    try {
+      const { data, error: portalError } = await client.functions.invoke('create-customer-portal-session');
+      if (portalError) throw portalError;
+      if (typeof data?.url !== 'string' || !data.url.startsWith('https://billing.stripe.com/')) {
+        throw new Error(data?.error || 'Subscription management is not available for this account yet.');
+      }
+      window.location.assign(data.url);
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : 'Could not open subscription management. Please try again.');
+    } finally {
+      setOpeningPortal(false);
+    }
+  };
+
   const signOut = async () => {
     setOpen(false);
     if (!client) return;
@@ -240,6 +262,9 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
               </button>
               <button role="menuitem" type="button" onClick={() => { setOpen(false); onSearchSettings(); }} className="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left text-sm text-slate-200 hover:bg-slate-800">
                 <Settings className="h-4 w-4 text-emerald-400" /> Search preferences
+              </button>
+              <button role="menuitem" type="button" disabled={openingPortal} onClick={() => void manageSubscription()} className="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left text-sm text-slate-200 hover:bg-slate-800 disabled:opacity-60">
+                <CreditCard className="h-4 w-4 text-emerald-400" /> {openingPortal ? 'Opening billing…' : 'Manage subscription'}
               </button>
               <div className="my-1 border-t border-slate-800" />
               <button role="menuitem" type="button" onClick={() => void signOut()} className="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left text-sm text-red-300 hover:bg-slate-800">
