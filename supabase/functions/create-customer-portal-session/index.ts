@@ -1,5 +1,28 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { jsonResponse, resolveCors } from "../_shared/cors.ts";
+const PRODUCTION_ORIGINS = [
+  "https://toby-ai-savings-assistant.pages.dev",
+  "https://tobydiggsdeals.com",
+  "https://www.tobydiggsdeals.com",
+];
+function resolveCors(req: Request): Record<string, string> {
+  const configured = (Deno.env.get("ALLOWED_ORIGINS") || "").split(",").map((v) => v.trim().replace(/\/+$/, "")).filter(Boolean);
+  const allowed = new Set([...PRODUCTION_ORIGINS, ...configured, "http://localhost:5173", "http://localhost:4173"]);
+  const origin = (req.headers.get("Origin") || "").replace(/\/+$/, "");
+  const headers: Record<string, string> = {
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Client-Info, Apikey",
+    "Access-Control-Max-Age": "86400",
+    "Vary": "Origin",
+  };
+  if (origin && allowed.has(origin)) headers["Access-Control-Allow-Origin"] = origin;
+  return headers;
+}
+function jsonResponse(body: unknown, status: number, cors: Record<string, string>): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...cors, "Content-Type": "application/json", "Cache-Control": "no-store" },
+  });
+}
 
 Deno.serve(async (req: Request) => {
   const cors = resolveCors(req);
