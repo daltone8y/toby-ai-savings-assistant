@@ -41,15 +41,16 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ error: "Subscription details are temporarily unavailable. Please try again." }, 503, cors);
   }
 
-  const validStatuses = ["active", "trialing", "canceled"];
+  const status = String(subscription?.status || "").toLowerCase();
   const periodEnd = subscription?.current_period_end
     ? Date.parse(subscription.current_period_end)
     : Number.NaN;
+  const hasCurrentAccess =
+    ["active", "trialing", "past_due"].includes(status) ||
+    (status === "canceled" && Number.isFinite(periodEnd) && periodEnd > Date.now());
   if (
     subscription?.plan !== "plus" ||
-    !validStatuses.includes(String(subscription?.status || "").toLowerCase()) ||
-    !Number.isFinite(periodEnd) ||
-    periodEnd <= Date.now() ||
+    !hasCurrentAccess ||
     typeof subscription?.stripe_customer_id !== "string" ||
     !subscription.stripe_customer_id.startsWith("cus_")
   ) {
