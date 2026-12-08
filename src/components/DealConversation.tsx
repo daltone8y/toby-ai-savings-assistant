@@ -22,7 +22,7 @@ type SpeechWindow = Window & {
 };
 
 function money(value?: number): string {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
     ? `about $${value.toFixed(2)}`
     : 'not stated by the source';
 }
