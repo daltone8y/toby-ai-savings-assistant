@@ -60,23 +60,32 @@ export function SearchBar({ onSearch, isLoading, initialValue = '' }: SearchBarP
     recognition.onresult = (event) => {
       let transcript = '';
       for (let i = 0; i < event.results.length; i += 1) {
-        transcript += event.results[i][0].transcript;
+        if (event.results[i].isFinal) transcript += `${event.results[i][0].transcript} `;
       }
       transcriptRef.current = transcript.trim();
       setValue(transcript.trim());
     };
     recognition.onerror = () => {
       setListening(false);
+      recognitionRef.current = null;
+      transcriptRef.current = '';
       setVoiceMessage('I could not hear that. Please try again or type your search.');
     };
     recognition.onend = () => {
       setListening(false);
+      recognitionRef.current = null;
       const spokenQuery = transcriptRef.current.trim();
       if (spokenQuery && !isLoading) onSearch(spokenQuery, true);
     };
     recognitionRef.current = recognition;
     setListening(true);
-    recognition.start();
+    try {
+      recognition.start();
+    } catch {
+      setListening(false);
+      recognitionRef.current = null;
+      setVoiceMessage('The microphone could not start. Please try again or type your search.');
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
