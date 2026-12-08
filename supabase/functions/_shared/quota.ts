@@ -50,7 +50,7 @@ export function normalizeQuota(raw: unknown): QuotaSnapshot | null {
     remaining,
     periodStart: asDate(record.period_start ?? record.periodStart),
     periodEnd: record.periodEnd == null && record.period_end == null ? null : asDate(record.period_end ?? record.periodEnd),
-    periodType: record.periodType === 'lifetime' ? 'lifetime' : record.periodType === 'trial' ? 'trial' : 'monthly',
+    periodType: record.periodType === 'lifetime' || record.periodType === 'trial' ? 'lifetime' : 'monthly',
     unlimited: record.unlimited === true,
   };
 }
