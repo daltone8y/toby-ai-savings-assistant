@@ -136,6 +136,11 @@ const PILLAR_CONFIG = [
 // Utility helpers
 // ---------------------------------------------------------------------------
 
+/** Recognize short conversational voice commands before deal search. */
+function isConversationalGreeting(value: string): boolean {
+  const normalized = value.toLowerCase().replace(/[’]/g, "'").replace(/[.!?]+$/g, "").replace(/\s+/g, " ").trim();
+  return /^(?:(?:hey|hi|hello|yo|howdy|good morning|good afternoon|good evening|good night|what's up|what is up|how are you|thanks|thank you)(?:\s+(?:there|toby|buddy))?|(?:hey|hi|hello|yo)\s+toby)$/.test(normalized);
+}
 function extractHostname(url: string): string {
   try {
     return new URL(url).hostname.replace(/^www\./, "");
@@ -259,10 +264,8 @@ function detectOfferType(content: string): string | undefined {
 // ---------------------------------------------------------------------------
 
 function extractPromoCode(content: string, searchTerm = ""): string | undefined {
-  // Search snippets often contain navigation labels such as "Promo code: VIEW"
-  // rather than an actual merchant-issued code. Never expose these as coupons.
-  // Reject navigation labels and common English words that search snippets
-  // can place after phrases like "promo code:" without naming a real coupon.
+  // Only accept a code when the source gives a direct redemption instruction.
+  // Labels like "Promo code: TAKE" are too easy for scraped snippets to invent.
   const nonCodes = new Set([
     "VIEW", "CLICK", "SHOP", "APPLY", "CLAIM", "COPY", "CODE", "HERE",
     "MORE", "DETAILS", "OFFER", "DEAL", "NOW", "LINK", "VISIT", "READ",
@@ -270,32 +273,21 @@ function extractPromoCode(content: string, searchTerm = ""): string | undefined 
     "FOR", "AND", "THE", "YOU", "YOUR", "OFF", "NEW", "ALL", "ONE",
     "TWO", "FOUR", "FREE", "USE", "WITH", "FROM", "THIS", "THAT",
     "OUR", "ARE", "CAN", "NOT", "YES", "NO", "TO", "AT", "IN", "ON",
-    // Generic words commonly mislabeled as codes in search-result snippets.
     "ONLINE", "STORE", "MEMBER", "EXTRA", "SPECIAL", "TODAY", "AVAILABLE",
     "EXCLUSIVE", "SELECT", "CLICKING", "SHOPPING", "ORDER", "ORDERS", "WEBSITE",
-    // Common words that can appear beside "code" in scraped snippets.
-    "BOX",
+    "BOX", "TAKE", "TAKEN", "GIVE", "GIVEN", "ENTER", "APPLYING",
   ]);
   const patterns = [
-    /(?:promo|coupon|code)\s*[:#]\s*([A-Z0-9]{3,20})\b/i,
-    /use\s+code\s+([A-Z0-9]{3,20})\b/i,
-    /code\s+([A-Z0-9]{3,20})\s+at\s+checkout/i,
-    /promo\s*code\s*[:\s]+([A-Z0-9]{3,20})\b/i,
-    /with\s+code\s+([A-Z0-9]{3,20})\b/i,
+    /\buse\s+(?:the\s+)?(?:(?:promo|coupon)\s+)?code\s+([A-Z0-9]{3,20})\b/i,
+    /\benter\s+(?:the\s+)?(?:(?:promo|coupon)\s+)?code\s+([A-Z0-9]{3,20})\b/i,
+    /\bapply\s+(?:the\s+)?(?:(?:promo|coupon)\s+)?code\s+([A-Z0-9]{3,20})\b/i,
+    /\bredeem\s+(?:the\s+)?(?:(?:promo|coupon)\s+)?code\s+([A-Z0-9]{3,20})\b/i,
   ];
+  const searchTerms = new Set(searchTerm.toUpperCase().match(/[A-Z0-9]{3,}/g) || []);
   for (const pattern of patterns) {
     const match = content.match(pattern);
     if (!match) continue;
     const candidate = match[1].toUpperCase();
-    const searchTerms = new Set(
-      searchTerm.toUpperCase().match(/[A-Z0-9]{3,}/g) || [],
-    );
-    // Search engines often repeat the user's query beside generic labels like
-    // "promo code". A product/category word (e.g. PIZZA) is not proof of a
-    // merchant-issued coupon, so never treat a query term as a redeemable code.
-    // Three-letter alphabetic fragments are prone to false positives
-    // (for example, a product/page word such as "BOX"). Keep short codes only
-    // when they contain a digit; otherwise require at least four letters.
     const looksLikeRealCode = candidate.length >= 4 || /\d/.test(candidate);
     if (looksLikeRealCode && !nonCodes.has(candidate) && !searchTerms.has(candidate)) return candidate;
   }
@@ -1067,7 +1059,24 @@ Deno.serve(async (req: Request) => {
       );
     }
     // Owner status comes only from the email on the JWT validated above.
-    const isOwner = user.email?.trim().toLowerCase() === "daltone8y@gmail.com";
+    const isOwner = user.email?.trim().toLowerCase() === "daltone8y@gmail.com";    const term = query.trim();
+
+    // Greetings are handled as conversation, not shopping searches. This path
+    // does not reserve a quota slot or call Tavily.
+    if (isConversationalGreeting(term)) {
+      const quotaSnapshot = await readQuota(supabase, user.id, isOwner);
+      const quota = quotaSnapshot ? toQuotaView(quotaSnapshot) : null;
+      return jsonResponse({
+        query: term,
+        summary: "Hey! I'm here. What are you shopping for or trying to save on today?",
+        deals: [],
+        searchQueries: {},
+        quota,
+        limitNotice: null,
+        area: null,
+        conversational: true,
+      }, 200, cors);
+    }
 
     // 2. A completed profile is required before a search may spend a credit.
     //    Street address and ZIP stay optional, so privacy is never a paywall.
@@ -1134,7 +1143,6 @@ Deno.serve(async (req: Request) => {
     }
     const tavilyKey = secretRow.api_key;
 
-    const term = query.trim();
     const stores =
       favoriteStores && favoriteStores.length > 0
         ? ` at ${favoriteStores.join(", ")}`
@@ -1182,9 +1190,9 @@ Deno.serve(async (req: Request) => {
         {
           error: quota
             ? quota.plan === "free"
-              ? quota.periodType === "trial"
-                ? "You've used all 10 free searches. No charge has been made. Subscribe to Toby Plus for $7.99/month and 50 searches each month."
-                : "You've used all five free searches this month. Your allowance resets next month. Subscribe to Toby Plus for 50 searches each month."
+              ? quota.periodType === "lifetime"
+                ? "You've used all 10 free searches. No charge has been made. Subscribe to Toby Plus for $7.99/month or $59.99/year."
+                : "You've used your free searches. No charge has been made. Subscribe to Toby Plus for 50 searches each month."
               : `You've used all ${quota.limit} searches your plan includes this month.`
             : "You've used all your searches for this allowance.",
           code: "search_limit_reached",
@@ -1306,13 +1314,13 @@ Deno.serve(async (req: Request) => {
     const quota = quotaSnapshot ? toQuotaView(quotaSnapshot) : null;
     const limitNotice = quota && !quota.unlimited
       ? quota.remaining === 0
-        ? quota.periodType === "trial"
+        ? quota.periodType === "lifetime"
           ? "That was your last free search. No charge has been made."
           : quota.plan === "free"
             ? `That was your last free search this month. Your allowance resets on ${quota.periodEnd}.`
             : `That was your last Toby Plus search this month. Your allowance resets on ${quota.periodEnd}.`
         : isApproachingLimit(quota.plan, quota.remaining)
-          ? quota.periodType === "trial"
+          ? quota.periodType === "lifetime"
             ? `You have ${quota.remaining} of ${quota.limit} free searches remaining.`
             : `You have ${quota.remaining} of ${quota.limit} searches left this month.`
           : null
