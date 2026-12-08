@@ -226,13 +226,26 @@ export default function App() {
   }, []);
 
   const handleSearch = useCallback(
-    async (query: string) => {
+    async (query: string, speakReply = false) => {
       setIsLoading(true);
       setError(null);
       setSettingsSavedNotice(false);
       try {
         const data = await searchDealsLive(query, settings);
         setResult(data);
+        if (speakReply && 'speechSynthesis' in window) {
+          const topDeals = data.deals.slice(0, 2).map(deal =>
+            `${deal.businessName}. ${deal.description}`
+          ).join('. ');
+          const spokenReply = data.deals.length
+            ? `I found ${data.deals.length} deals for ${query}. ${data.summary} ${topDeals}`
+            : `I searched for ${query}. ${data.summary}`;
+          window.speechSynthesis.cancel();
+          const utterance = new SpeechSynthesisUtterance(spokenReply.slice(0, 1200));
+          utterance.rate = 0.96;
+          utterance.pitch = 1;
+          window.speechSynthesis.speak(utterance);
+        }
         await refreshQuota();
       } catch (err) {
         if (err instanceof SearchLimitError) {
