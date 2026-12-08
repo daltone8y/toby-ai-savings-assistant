@@ -472,6 +472,11 @@ export default function App() {
           Toby searches the web in real time and cannot guarantee that deals are still active or that savings amounts are accurate.
           Always verify offers directly with the merchant before purchasing.
         </p>
+        <div className="mt-3 flex justify-center gap-4 text-xs text-slate-500">
+          <a href="/privacy" className="hover:text-emerald-400">Privacy Policy</a>
+          <a href="/terms" className="hover:text-emerald-400">Terms of Service</a>
+          <a href="mailto:tobydigsdeals@gmail.com" className="hover:text-emerald-400">Contact</a>
+        </div>
       </footer>
 
       {/* Modals */}
