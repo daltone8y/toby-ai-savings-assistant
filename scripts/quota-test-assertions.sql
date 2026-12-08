@@ -107,9 +107,10 @@ begin
  if v_started_at_after is distinct from v_started_at then raise exception 'Trial refund unexpectedly restarted the trial clock'; end if;
  update public.toby_trials set expires_at=now()-interval '1 second' where user_id=trial_id;
  v:=public.get_search_quota(trial_id,false);
- if (v->>'remaining')::int<>0 then raise exception 'Expired trial still has searches: %',v; end if;
+ if (v->>'remaining')::int<>1 then raise exception 'Legacy expires_at incorrectly removed remaining free searches: %',v; end if;
  v:=public.reserve_search_quota(trial_id,false);
- if (v->>'allowed')::boolean is distinct from false then raise exception 'Expired trial allowed a search: %',v; end if;
+ if (v->>'allowed')::boolean is distinct from true or (v->>'used')::int<>10 or (v->>'remaining')::int<>0
+ then raise exception 'No-expiration free search was blocked: %',v; end if;
 end;
 $$;
 

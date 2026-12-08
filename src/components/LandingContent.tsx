@@ -2,7 +2,7 @@ import { Check, QrCode, Search, Share2, MessageCircle } from 'lucide-react';
 import { TobyLoginMascot } from '@/components/TobyLoginMascot';
 
 // Plan details mirror PaywallModal.tsx and the Terms of Service:
-// 7-day / 10-search free trial, then $7.99/month or $59.99/year (50 searches per month).
+// 10 free searches with no expiration, then optional Plus at $7.99/month or $59.99/year (50 searches per month).
 const BENEFITS = [
   { icon: Search, title: 'Search deals by what you shop for', text: 'Pick categories like groceries, restaurants, gas, travel and pets, and Toby digs through coupons, local deals and rebates for you.' },
   { icon: QrCode, title: 'Scan a QR code at the register', text: 'Open a deal on your phone and scan it at checkout. No printing, no screenshots.' },
@@ -37,7 +37,7 @@ export function LandingHero({ onCreateAccount }: HeroProps) {
       >
         Create free account
       </button>
-      <p className="mt-2 text-xs text-slate-400">7-day free trial &middot; up to 10 searches &middot; no card required</p>
+      <p className="mt-2 text-xs text-slate-400">10 free searches &middot; no expiration &middot; no card required</p>
     </div>
   );
 }
@@ -60,15 +60,15 @@ export function LandingDetails() {
 
       <section aria-labelledby="toby-pricing" className="mx-auto w-full max-w-5xl px-5 pb-12">
         <h2 id="toby-pricing" className="text-center text-2xl font-bold">Simple pricing</h2>
-        <p className="mt-2 text-center text-sm text-slate-400">Start free. Upgrade only if you choose &mdash; there&rsquo;s no automatic charge after the trial.</p>
+        <p className="mt-2 text-center text-sm text-slate-400">Start free. Upgrade only if you choose &mdash; there&rsquo;s no automatic charge.</p>
         <div className="mt-6 grid gap-4 md:grid-cols-3">
           <div className="rounded-2xl border border-emerald-500/50 bg-slate-900 p-5">
-            <h3 className="font-semibold text-white">Free trial</h3>
+            <h3 className="font-semibold text-white">Free access</h3>
             <p className="mt-2 text-3xl font-bold text-emerald-400">$0</p>
             <ul className="mt-3 space-y-1.5 text-sm text-slate-300">
-              <li>7 days</li><li>Up to 10 searches</li><li>No card required</li>
+              <li>10 free searches</li><li>No expiration</li><li>No card required</li>
             </ul>
-            <button type="button" onClick={scrollToSignup} className="mt-4 w-full rounded-lg bg-emerald-500 hover:bg-emerald-400 py-2.5 font-bold text-slate-950 transition-colors">Start free trial</button>
+            <button type="button" onClick={scrollToSignup} className="mt-4 w-full rounded-lg bg-emerald-500 hover:bg-emerald-400 py-2.5 font-bold text-slate-950 transition-colors">Start free</button>
           </div>
           <div className="rounded-2xl border border-slate-700 bg-slate-900 p-5">
             <h3 className="font-semibold text-white">Monthly</h3>
