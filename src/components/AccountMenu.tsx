@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ChevronDown, UserRound, Settings, LogOut, X, Users, CreditCard } from 'lucide-react';
+import { ChevronDown, UserRound, Settings, LogOut, X, Users, CreditCard, Mail } from 'lucide-react';
 import { FriendsPanel } from '@/components/FriendsPanel';
 import { getSupabaseClient } from '@/utils/supabase';
 
@@ -235,6 +235,15 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
     const { error: signOutError } = await client.auth.signOut();
     if (signOutError) setError(signOutError.message);
   };
+  const contactSupport = () => {
+    setOpen(false);
+    const subject = encodeURIComponent('Toby Digs Deals support');
+    const body = encodeURIComponent(
+      'Hi Toby Support,\n\nI need help with:\n\nWhat happened?\n\nWhat I expected:\n\nDevice/browser (optional):\n',
+    );
+    window.location.href = `mailto:tobydigsdeals@gmail.com?subject=${subject}&body=${body}`;
+  };
+
 
   return (
     <>
@@ -265,6 +274,9 @@ export function AccountMenu({ onSearchSettings }: AccountMenuProps) {
               </button>
               <button role="menuitem" type="button" disabled={openingPortal} onClick={() => void manageSubscription()} className="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left text-sm text-slate-200 hover:bg-slate-800 disabled:opacity-60">
                 <CreditCard className="h-4 w-4 text-emerald-400" /> {openingPortal ? 'Opening billing…' : 'Manage subscription'}
+              </button>
+              <button role="menuitem" type="button" onClick={contactSupport} className="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left text-sm text-slate-200 hover:bg-slate-800">
+                <Mail className="h-4 w-4 text-emerald-400" /> Report a problem
               </button>
               <div className="my-1 border-t border-slate-800" />
               <button role="menuitem" type="button" onClick={() => void signOut()} className="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left text-sm text-red-300 hover:bg-slate-800">
