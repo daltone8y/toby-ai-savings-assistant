@@ -63,6 +63,7 @@ jobs:
           docker cp supabase/migrations/20261119030000_add_seven_day_ten_search_trial.sql "$POSTGRES_CONTAINER:/tmp/toby-trial.sql"
           docker cp supabase/migrations/20261119181000_release_search_quota_for_reserved_period.sql "$POSTGRES_CONTAINER:/tmp/release-search-quota.sql"
           docker cp supabase/migrations/20261208160000_toby_free_searches_no_expiry.sql "$POSTGRES_CONTAINER:/tmp/no-expiry-free-searches.sql"
+          docker cp supabase/migrations/20261208190000_toby_permanent_free_search_label.sql "$POSTGRES_CONTAINER:/tmp/permanent-free-search-label.sql"
           docker cp scripts/security-test-setup.sql "$POSTGRES_CONTAINER:/tmp/security-test-setup.sql"
           docker cp supabase/migrations/20261119123000_harden_browser_table_privileges.sql "$POSTGRES_CONTAINER:/tmp/harden-browser-table-privileges.sql"
           docker cp scripts/security-test-assertions.sql "$POSTGRES_CONTAINER:/tmp/security-test-assertions.sql"
@@ -72,6 +73,7 @@ jobs:
           docker exec "$POSTGRES_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d toby_test -f /tmp/toby-trial.sql
           docker exec "$POSTGRES_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d toby_test -f /tmp/release-search-quota.sql
           docker exec "$POSTGRES_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d toby_test -f /tmp/no-expiry-free-searches.sql
+          docker exec "$POSTGRES_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d toby_test -f /tmp/permanent-free-search-label.sql
           docker exec "$POSTGRES_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d toby_test -f /tmp/security-test-setup.sql
           docker exec "$POSTGRES_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d toby_test -f /tmp/harden-browser-table-privileges.sql
           docker exec "$POSTGRES_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d toby_test -f /tmp/security-test-assertions.sql
