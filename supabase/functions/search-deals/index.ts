@@ -11,6 +11,7 @@ import {
   formatMiles,
   geocodeAddress,
   haversineMiles,
+  isWithinSameMetro,
   isValidZip,
   normalizeState,
   resolveUserLocation,
@@ -736,7 +737,7 @@ async function assessDealArea(
     }
 
     const cityMiles = haversineMiles(userLocation.point, cityDistancePoint);
-    if (cityMiles > SAME_METRO_MILES) {
+    if (!isWithinSameMetro(cityMiles)) {
       return {
         label: "outside-area",
         note: where + " — outside the local area around your saved city. Add a ZIP code for a more precise distance.",
@@ -764,7 +765,7 @@ async function assessDealArea(
   const distance = `${formatMiles(miles)} miles away`;
   const distanceMiles = Math.round(miles * 10) / 10;
 
-  if (miles > SAME_METRO_MILES) {
+  if (!isWithinSameMetro(miles)) {
     return {
       label: "outside-area",
       note: `${where} — ${distance} from your saved location, outside your local area.`,
