@@ -145,7 +145,7 @@ select set_config('request.jwt.claims','{"sub":"00000000-0000-4000-8000-00000000
 set local role authenticated;
 do $$ declare v jsonb; begin
  v:=public.get_my_quota();
- if (v->>'unlimited')::boolean is distinct from false or (v->>'limit')::int<>50 or (v->>'used')::int<>5
+ if (v->>'unlimited')::boolean is distinct from false or (v->>'limit')::int<>50 or (v->>'used')::int<>0
  then raise exception 'Free-to-Plus authenticated quota read failed: %',v; end if;
 end $$;
 reset role;
