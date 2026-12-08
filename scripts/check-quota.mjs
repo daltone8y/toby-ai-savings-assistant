@@ -43,7 +43,7 @@ assert.match(noExpiryMigration, /10 successful searches with no time-based expir
 assert.match(noExpiryMigration, /greatest\(10 - v_trial\.used, 0\)/);
 assert.match(noExpiryMigration, /and used < 10/);
 assert.doesNotMatch(noExpiryMigration, /expires_at\s*(?:<=|>|is not null)/i, 'free-search RPCs must not enforce a time expiry');
-assert.match(quota, /periodType: record\.periodType === 'lifetime' \? 'lifetime' : record\.periodType === 'trial' \? 'trial' : 'monthly'/);
+assert.match(quota, /record\.periodType === 'lifetime' \|\| record\.periodType === 'trial' \? 'lifetime' : 'monthly'/);
 assert.match(quota, /p_is_owner: isOwner/);
 assert.match(quota, /unlimited: record\.unlimited === true/);
 assert.match(quota, /canSearch: quota\.unlimited \|\| quota\.remaining > 0/);
@@ -58,7 +58,7 @@ assert.doesNotMatch(search, /7-day trial has ended/i);
 assert.match(search, /No charge has been made/i);
 assert.match(app, /quota\.unlimited \?/);
 assert.match(app, /searches used · Unlimited access/);
-assert.match(paywall, /quota\?\.periodType === 'trial'/);
+assert.match(paywall, /quota\?\.periodType === 'lifetime'/);
 assert.match(paywall, /No charge has been made/);
 assert.doesNotMatch(paywall, /7-day trial includes 10 searches/);
 assert.match(accessGate, /10 free searches\. No expiration/);
