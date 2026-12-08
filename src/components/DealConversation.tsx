@@ -77,6 +77,17 @@ export function DealConversation({ result }: Props) {
     if ('speechSynthesis' in window) window.speechSynthesis.cancel();
   }, []);
 
+  useEffect(() => {
+    recognitionRef.current?.stop();
+    recognitionRef.current = null;
+    transcriptRef.current = '';
+    setListening(false);
+    setQuestion('');
+    setMessages([]);
+    setVoiceMessage('');
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+  }, [result]);
+
   const ask = (value = question) => {
     const clean = value.trim();
     if (!clean) return;
