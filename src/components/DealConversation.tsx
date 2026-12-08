@@ -1,0 +1,129 @@
+import { useState } from 'react';
+import { MessageCircle, Mic, Send, Volume2 } from 'lucide-react';
+import type { Deal, SearchResult } from '@/types';
+
+type Props = { result: SearchResult };
+
+function money(value?: number): string {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? `about $${value.toFixed(2)}`
+    : 'not stated by the source';
+}
+
+function answerQuestion(question: string, result: SearchResult): string {
+  const q = question.toLowerCase();
+  const deals = result.deals;
+  if (!deals.length) return "I don't have any deals in this report to compare yet. Try a new search and I'll take another look.";
+  const sorted = [...deals].sort((a, b) => (b.estimatedSavings ?? -1) - (a.estimatedSavings ?? -1));
+  if (/best|which one|top deal|recommend|worth it|save the most/.test(q)) {
+    const best = sorted[0];
+    if (typeof best.estimatedSavings !== 'number') {
+      return `I can't fairly name a highest-savings deal because the sources don't provide comparable dollar estimates. ${best.businessName} is one option, but check its offer details and source before deciding.`;
+    }
+    return `Based on the savings estimates shown in this report, ${best.businessName} has the largest stated estimate at ${money(best.estimatedSavings)}. The estimate is ${best.savingsConfidence} confidence, so treat it as an estimate, not a guaranteed saving. Check the offer conditions before buying.`;
+  }
+  if (/compare|difference|versus|\bvs\b|which.*(cheaper|better)/.test(q)) {
+    return sorted.slice(0, 3).map((deal, i) =>
+      `${i + 1}. ${deal.businessName}: estimated savings ${money(deal.estimatedSavings)}; ${deal.savingsConfidence} confidence. ${deal.offerDetails?.length ? `Conditions: ${deal.offerDetails.join('; ')}` : 'No detailed restrictions were listed in the source.'}`
+    ).join('\n');
+  }
+  if (/restriction|condition|expire|expiration|eligible|fine print|code|how.*(use|redeem)|redeem/.test(q)) {
+    const matching = deals.filter(d => {
+      const haystack = [d.businessName, d.description, ...(d.offerDetails ?? []), ...d.steps, d.expirationDate ?? ''].join(' ').toLowerCase();
+      return q.split(/\W+/).some(word => word.length > 3 && haystack.includes(word));
+    });
+    const chosen = matching.length ? matching : deals.slice(0, 3);
+    return chosen.slice(0, 3).map(d =>
+      `${d.businessName}: ${d.offerDetails?.length ? d.offerDetails.join('; ') : 'The source did not provide detailed restrictions.'} ${d.expirationDate ? `Listed expiration: ${d.expirationDate}.` : ''} Steps: ${d.steps.length ? d.steps.join('; ') : 'Check the offer page for redemption steps.'}`
+    ).join('\n');
+  }
+  if (/local|nearby|distance|miles|close/.test(q)) {
+    const local = deals.filter(d => d.isLocal);
+    return local.length
+      ? local.slice(0, 4).map(d => `${d.businessName}: ${d.distance || 'distance not verified'}.`).join('\n')
+      : 'This report does not contain a verified local listing or distance. I won't guess how far away a deal is.';
+  }
+  return `I found ${deals.length} offers for ${result.query}. ${result.summary} You can ask me which offer has the largest stated savings, compare the leading offers, or review their restrictions. I only use information included in this deal report.`;
+}
+
+export function DealConversation({ result }: Props) {
+  const [question, setQuestion] = useState('');
+  const [messages, setMessages] = useState<Array<{ question: string; answer: string }>>([]);
+  const [listening, setListening] = useState(false);
+
+  const ask = (value = question) => {
+    const clean = value.trim();
+    if (!clean) return;
+    const answer = answerQuestion(clean, result);
+    setMessages(current => [...current, { question: clean, answer }]);
+    setQuestion('');
+  };
+
+  const speak = (answer: string) => {
+    if (!('speechSynthesis' in window)) return;
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(answer.replace(/\n/g, '. '));
+    utterance.rate = 0.96;
+    utterance.pitch = 1;
+    window.speechSynthesis.speak(utterance);
+  };
+
+  const startVoice = () => {
+    const speechWindow = window as Window & {
+      SpeechRecognition?: new () => {
+        lang: string; onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+        onend: (() => void) | null; onerror: (() => void) | null; start: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        lang: string; onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+        onend: (() => void) | null; onerror: (() => void) | null; start: () => void;
+      };
+    };
+    const Recognition = speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition;
+    if (!Recognition) return;
+    const recognition = new Recognition();
+    recognition.lang = navigator.language || 'en-US';
+    recognition.onresult = event => {
+      const transcript = Array.from(event.results).map(item => item[0]?.transcript ?? '').join(' ').trim();
+      if (transcript) ask(transcript);
+    };
+    recognition.onerror = () => setListening(false);
+    recognition.onend = () => setListening(false);
+    setListening(true);
+    recognition.start();
+  };
+
+  return (
+    <section className="max-w-3xl mx-auto mt-6 rounded-2xl border border-emerald-500/20 bg-slate-900/80 p-4 sm:p-5" aria-label="Ask Toby about these deals">
+      <div className="flex items-center gap-2 mb-2">
+        <MessageCircle className="w-5 h-5 text-emerald-300" />
+        <h2 className="text-base font-bold text-white">Ask Toby about these deals</h2>
+      </div>
+      <p className="text-sm text-slate-400 mb-4">Ask about the best stated savings, compare offers, or check restrictions. Toby uses the details in this report and won't guess missing information.</p>
+      <div className="flex flex-wrap gap-2 mb-4">
+        {['Which deal looks best?', 'Compare the top offers', 'What are the restrictions?'].map(prompt => (
+          <button key={prompt} type="button" onClick={() => ask(prompt)} className="rounded-full border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:border-emerald-400 hover:text-white">{prompt}</button>
+        ))}
+      </div>
+      {messages.length > 0 && (
+        <div className="space-y-3 mb-4" aria-live="polite">
+          {messages.map((message, index) => (
+            <div key={index} className="space-y-2">
+              <p className="text-sm font-semibold text-emerald-200">You: {message.question}</p>
+              <div className="rounded-xl bg-slate-800/80 p-3 text-sm text-slate-200 whitespace-pre-line">
+                <p>{message.answer}</p>
+                <button type="button" onClick={() => speak(message.answer)} className="mt-2 inline-flex items-center gap-1 text-xs text-emerald-300 hover:text-emerald-200"><Volume2 className="w-4 h-4" /> Read aloud</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      <form onSubmit={event => { event.preventDefault(); ask(); }} className="flex items-center gap-2">
+        <input value={question} onChange={event => setQuestion(event.target.value)} placeholder="Ask a follow-up question…" aria-label="Ask Toby a question" className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-3 text-sm text-white placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none" />
+        <button type="button" onClick={startVoice} disabled={listening} aria-label="Ask by voice" title="Ask by voice" className="rounded-xl bg-slate-800 p-3 text-emerald-300 disabled:opacity-60"><Mic className="w-5 h-5" /></button>
+        <button type="submit" disabled={!question.trim()} aria-label="Send question" className="rounded-xl bg-emerald-500 p-3 text-slate-950 disabled:opacity-40"><Send className="w-5 h-5" /></button>
+      </form>
+      {listening && <p role="status" className="mt-2 text-xs text-emerald-300">Toby is listening…</p>}
+    </section>
+  );
+}
