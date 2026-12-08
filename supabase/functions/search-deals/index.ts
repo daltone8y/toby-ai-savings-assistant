@@ -5,12 +5,12 @@ import { sealJson, getUnlockSecret, type SecretStore } from "../_shared/crypto.t
 import { clientIp, consumeRateLimit } from "../_shared/rateLimit.ts";
 import { extractExpirationDate, extractSavings } from "../_shared/extraction.ts";
 import {
-  SAME_METRO_MILES,
   describeUserArea,
   extractAddress,
   formatMiles,
   geocodeAddress,
   haversineMiles,
+  isWithinSameMetro,
   isValidZip,
   normalizeState,
   resolveUserLocation,
@@ -333,9 +333,8 @@ function detectLocation(
   if (pillar === "B") {
     // Evidence that a specific store/location is mentioned
     const hasSpecificLocation =
-      /\b\d{5}\b/.test(content) ||
       /in\s+your\s+area|at\s+your\s+local|near\s+you/.test(content) ||
-      (zipCode && content.includes(zipCode));
+      (!!zipCode && content.includes(zipCode));
 
     // Check if a favorite store is specifically mentioned
     const mentionedStores = (favoriteStores || []).filter((store) => {
@@ -706,12 +705,48 @@ async function assessDealArea(
   const promoted: LocationLabel =
     base.label === "unverified" || base.label === "national" ? "local" : base.label;
 
+  // A matching state alone does not make every business in that state
+  // "local". With city-only profile data, compare geocoded points to the
+  // saved city centroid for a conservative same-metro decision, but never
+  // display mileage from a city centroid.
   if (userLocation.precision !== "zip" || !userLocation.point) {
+    if (sameCity) {
+      return {
+        label: promoted,
+        note: where + " — in your city. Add a ZIP code in your profile for an exact distance.",
+        isLocal: true,
+      };
+    }
+
+    if (!userLocation.point) {
+      return {
+        label: "unverified",
+        note: where + " — in your state, but Toby could not verify whether it is near your city.",
+        isLocal: false,
+      };
+    }
+
+    const cityDistancePoint = await geocodeAddress(address, geoDeps);
+    if (!cityDistancePoint) {
+      return {
+        label: "unverified",
+        note: where + " — Toby could not verify whether this is near your saved city.",
+        isLocal: false,
+      };
+    }
+
+    const cityMiles = haversineMiles(userLocation.point, cityDistancePoint);
+    if (!isWithinSameMetro(cityMiles)) {
+      return {
+        label: "outside-area",
+        note: where + " — outside the local area around your saved city. Add a ZIP code for a more precise distance.",
+        isLocal: false,
+      };
+    }
+
     return {
       label: promoted,
-      note: sameCity
-        ? `${where} — in your city. Add a ZIP code in your profile for an exact distance.`
-        : `${where} — in your state, not your city. Add a ZIP code in your profile for an exact distance.`,
+      note: where + " — within the local area around your saved city. Add a ZIP code for an exact distance.",
       isLocal: true,
     };
   }
@@ -729,7 +764,7 @@ async function assessDealArea(
   const distance = `${formatMiles(miles)} miles away`;
   const distanceMiles = Math.round(miles * 10) / 10;
 
-  if (miles > SAME_METRO_MILES) {
+  if (!isWithinSameMetro(miles)) {
     return {
       label: "outside-area",
       note: `${where} — ${distance} from your saved location, outside your local area.`,
