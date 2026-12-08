@@ -80,7 +80,7 @@ const myDealsSource = readFileSync(new URL('../src/components/MyDealsPanel.tsx',
 const stripeSetupSource = readFileSync(new URL('../scripts/setup-stripe-plans.ts', import.meta.url), 'utf8');
 const corsSource = readFileSync(new URL('../supabase/functions/_shared/cors.ts', import.meta.url), 'utf8');
 
-// Trial quota, existing-account copy, and promo redemption must agree.
+// Free quota, existing-account copy, and promo redemption must agree.
 assert.ok(appSource.includes('quota={quota}'), 'the paywall must receive the current account quota');
 assert.ok(appSource.includes('{quota.used} used'), 'the visible account counter must show successful searches used as well as remaining');
 assert.ok(modalSource.includes("quota?.periodType === 'trial'"), 'trial copy must depend on the actual account quota');
@@ -89,7 +89,7 @@ assert.ok(modalSource.includes("trigger.type !== 'search'"), 'non-search paywall
 assert.ok(modalSource.includes('This action is included with Toby Plus'), 'QR/email/promo paywalls must explain the Plus feature gate without implying searches ran out');
 assert.ok(modalSource.includes('Your remaining search allowance is unchanged'), 'non-search paywall actions must not consume another search');
 assert.ok(!modalSource.includes('Your 7-day trial includes 10 searches'), 'existing accounts must not be promised a trial they cannot claim');
-assert.ok(accessSource.includes('7 days and up to 10 searches'), 'new accounts must see the one-time trial terms before signup');
+assert.ok(accessSource.includes('10 free searches. No expiration.'), 'new accounts must see the no-expiration free-search terms before signup');
 assert.ok(accessSource.includes('No card required'), 'the trial must not require payment details');
 assert.ok(accessSource.includes('No automatic charge'), 'the trial must not auto-convert to paid');
 assert.ok(searchSource.includes('reservation.quota.used <= reservation.quota.limit'), 'free promo eligibility must use the actual allowance, including all 10 trial searches');

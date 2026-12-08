@@ -1183,7 +1183,7 @@ Deno.serve(async (req: Request) => {
           error: quota
             ? quota.plan === "free"
               ? quota.periodType === "trial"
-                ? "Your 7-day trial has ended or all 10 trial searches have been used. No charge has been made. Subscribe to Toby Plus for $7.99/month and 50 searches each month."
+                ? "You've used all 10 free searches. No charge has been made. Subscribe to Toby Plus for $7.99/month and 50 searches each month."
                 : "You've used all five free searches this month. Your allowance resets next month. Subscribe to Toby Plus for 50 searches each month."
               : `You've used all ${quota.limit} searches your plan includes this month.`
             : "You've used all your searches for this allowance.",
@@ -1307,13 +1307,13 @@ Deno.serve(async (req: Request) => {
     const limitNotice = quota && !quota.unlimited
       ? quota.remaining === 0
         ? quota.periodType === "trial"
-          ? "That was your last trial search. No charge has been made."
+          ? "That was your last free search. No charge has been made."
           : quota.plan === "free"
             ? `That was your last free search this month. Your allowance resets on ${quota.periodEnd}.`
             : `That was your last Toby Plus search this month. Your allowance resets on ${quota.periodEnd}.`
         : isApproachingLimit(quota.plan, quota.remaining)
           ? quota.periodType === "trial"
-            ? `You have ${quota.remaining} of ${quota.limit} searches left in your 7-day trial.`
+            ? `You have ${quota.remaining} of ${quota.limit} free searches remaining.`
             : `You have ${quota.remaining} of ${quota.limit} searches left this month.`
           : null
       : null;
