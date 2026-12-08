@@ -298,6 +298,14 @@ export function isWithinSameMetro(miles: number): boolean {
   return Number.isFinite(miles) && miles >= 0 && miles <= SAME_METRO_MILES;
 }
 
+/** Exact mileage requires both a ZIP-based user point and a street-level deal address. */
+export function canShowExactDistance(
+  userLocation: UserLocation,
+  address: ParsedAddress,
+): boolean {
+  return userLocation.precision === "zip" && userLocation.point !== null && !!address.line;
+}
+
 export function describeUserArea(location: UserLocation): string {
   const parts = [location.city, location.state].filter(Boolean);
   return parts.join(", ");
