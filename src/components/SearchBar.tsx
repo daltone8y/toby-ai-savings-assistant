@@ -37,6 +37,7 @@ export function SearchBar({ onSearch, isLoading, initialValue = '' }: SearchBarP
   const [listening, setListening] = useState(false);
   const [voiceMessage, setVoiceMessage] = useState('');
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const transcriptRef = useRef('');
 
   useEffect(() => () => {
     recognitionRef.current?.stop();
@@ -51,6 +52,7 @@ export function SearchBar({ onSearch, isLoading, initialValue = '' }: SearchBarP
       return;
     }
     setVoiceMessage('');
+    transcriptRef.current = '';
     const recognition = new SpeechRecognition();
     recognition.lang = navigator.language || 'en-US';
     recognition.interimResults = true;
@@ -60,6 +62,7 @@ export function SearchBar({ onSearch, isLoading, initialValue = '' }: SearchBarP
       for (let i = 0; i < event.results.length; i += 1) {
         transcript += event.results[i][0].transcript;
       }
+      transcriptRef.current = transcript.trim();
       setValue(transcript.trim());
     };
     recognition.onerror = () => {
@@ -68,10 +71,8 @@ export function SearchBar({ onSearch, isLoading, initialValue = '' }: SearchBarP
     };
     recognition.onend = () => {
       setListening(false);
-      setValue(current => {
-        if (current.trim() && !isLoading) onSearch(current.trim(), true);
-        return current;
-      });
+      const spokenQuery = transcriptRef.current.trim();
+      if (spokenQuery && !isLoading) onSearch(spokenQuery, true);
     };
     recognitionRef.current = recognition;
     setListening(true);
