@@ -293,6 +293,11 @@ export async function resolveUserLocation(
 /** A business this far from a city centroid is not "local" to that user. */
 export const SAME_METRO_MILES = 40;
 
+/** True only when a point falls within Toby's conservative local-area radius. */
+export function isWithinSameMetro(miles: number): boolean {
+  return Number.isFinite(miles) && miles >= 0 && miles <= SAME_METRO_MILES;
+}
+
 export function describeUserArea(location: UserLocation): string {
   const parts = [location.city, location.state].filter(Boolean);
   return parts.join(", ");
