@@ -88,14 +88,6 @@ export function DealConversation({ result }: Props) {
     if ('speechSynthesis' in window) window.speechSynthesis.cancel();
   }, [result]);
 
-  const ask = (value = question) => {
-    const clean = value.trim();
-    if (!clean) return;
-    const answer = answerQuestion(clean, result);
-    setMessages(current => [...current, { question: clean, answer }]);
-    setQuestion('');
-  };
-
   const speak = (answer: string) => {
     if (!('speechSynthesis' in window)) return;
     window.speechSynthesis.cancel();
@@ -103,6 +95,15 @@ export function DealConversation({ result }: Props) {
     utterance.rate = 0.96;
     utterance.pitch = 1;
     window.speechSynthesis.speak(utterance);
+  };
+
+  const ask = (value = question, readAloud = false) => {
+    const clean = value.trim();
+    if (!clean) return;
+    const answer = answerQuestion(clean, result);
+    setMessages(current => [...current, { question: clean, answer }]);
+    setQuestion('');
+    if (readAloud) speak(answer);
   };
 
   const startVoice = () => {
@@ -134,7 +135,7 @@ export function DealConversation({ result }: Props) {
       recognitionRef.current = null;
       const spokenQuestion = transcriptRef.current.trim();
       transcriptRef.current = '';
-      if (spokenQuestion) ask(spokenQuestion);
+      if (spokenQuestion) ask(spokenQuestion, true);
     };
     recognitionRef.current = recognition;
     setListening(true);
