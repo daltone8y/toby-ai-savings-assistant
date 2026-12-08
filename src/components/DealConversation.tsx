@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { MessageCircle, Mic, Send, Volume2 } from 'lucide-react';
-import type { Deal, SearchResult } from '@/types';
+import type { SearchResult } from '@/types';
 
 type Props = { result: SearchResult };
 
