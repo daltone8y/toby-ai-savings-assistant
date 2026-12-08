@@ -83,7 +83,7 @@ const corsSource = readFileSync(new URL('../supabase/functions/_shared/cors.ts',
 // Free quota, existing-account copy, and promo redemption must agree.
 assert.ok(appSource.includes('quota={quota}'), 'the paywall must receive the current account quota');
 assert.ok(appSource.includes('{quota.used} used'), 'the visible account counter must show successful searches used as well as remaining');
-assert.ok(modalSource.includes("quota?.periodType === 'trial'"), 'trial copy must depend on the actual account quota');
+assert.ok(modalSource.includes("quota?.periodType === 'lifetime'"), 'trial copy must depend on the actual account quota');
 assert.ok(modalSource.includes('No charge has been made'), 'trial exhaustion must say there was no automatic charge');
 assert.ok(modalSource.includes("trigger.type !== 'search'"), 'non-search paywall actions must not be described as exhausted search quotas');
 assert.ok(modalSource.includes('This action is included with Toby Plus'), 'QR/email/promo paywalls must explain the Plus feature gate without implying searches ran out');
@@ -96,9 +96,9 @@ assert.ok(searchSource.includes('reservation.quota.used <= reservation.quota.lim
 const limitNoticeStart = searchSource.indexOf('const limitNotice =');
 const limitNoticeEnd = searchSource.indexOf('return jsonResponse(', limitNoticeStart);
 const limitNoticeSource = searchSource.slice(limitNoticeStart, limitNoticeEnd);
-assert.ok(limitNoticeSource.includes('quota.periodType === "trial"'), 'the last trial search must not promise a monthly reset');
+assert.ok(limitNoticeSource.includes('quota.periodType === "lifetime"'), 'the last trial search must not promise a monthly reset');
 assert.ok(limitNoticeSource.includes('No charge has been made'), 'trial exhaustion must remain no-card and no-auto-charge');
-assert.ok(quotaSource.includes("record.periodType === 'trial' ? 'trial'"), 'the quota normalizer must preserve the one-time trial period type');
+assert.ok(quotaSource.includes("record.periodType === 'lifetime' || record.periodType === 'trial' ? 'lifetime'"), 'the quota normalizer must preserve the one-time trial period type');
 assert.ok(quotaSource.includes('p_period_start: periodStart'), 'failed searches must refund the period that was reserved');
 assert.ok(searchSource.includes('reservation.quota.periodStart'), 'the search reservation period must be passed to the refund RPC');
 assert.ok(accountSource.includes('previousPath.startsWith'), 'profile photo cleanup must be restricted to the signed-in user folder');
