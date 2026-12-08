@@ -2,7 +2,7 @@ import { FormEvent, ReactNode, useEffect, useMemo, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { Eye, EyeOff } from 'lucide-react';
 import { getSupabaseClient } from '@/utils/supabase';
-import { TobyMascot } from '@/components/TobyMascot';
+import { LandingHero, LandingDetails } from '@/components/LandingContent';
 
 interface Profile {
   first_name: string;
@@ -236,9 +236,11 @@ export function TobyAccessGate({ children }: Props) {
   if (checking) return <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center">Loading Toby…</div>;
 
   if (!session) return (
-    <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-5">
-      <form onSubmit={submitAuth} className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-6 space-y-4">
-        <div className="text-center"><TobyMascot size={112} className="mx-auto mb-2" /><h1 className="text-3xl font-bold">Welcome to Toby</h1>
+    <div className="min-h-screen bg-slate-950 text-white flex flex-col">
+      <main className="mx-auto grid w-full max-w-5xl flex-1 items-center gap-10 px-5 py-10 lg:grid-cols-2 lg:py-16">
+      <LandingHero onCreateAccount={() => { setMode('signup'); setError(''); setMessage(''); }} />
+      <form id="toby-auth" onSubmit={submitAuth} className="w-full max-w-md justify-self-center rounded-2xl border border-slate-700 bg-slate-900 p-6 space-y-4">
+        <div className="text-center"><h2 className="text-2xl font-bold">Welcome to Toby</h2>
           <p className="text-slate-400 mt-2">Sign in or create your free account to start finding savings.</p>
           {mode === 'signup' && <p className="text-sm text-emerald-200 mt-3">Start with 7 days and up to 10 searches. No card required. No automatic charge — upgrade only if you choose.</p>}
         </div>
@@ -260,6 +262,8 @@ export function TobyAccessGate({ children }: Props) {
         {mode === 'signin' && <button type="button" onClick={() => {setMode('forgot');setError('');setMessage('');}} className="w-full text-sm text-emerald-300 py-1">Forgot password?</button>}
         {mode === 'forgot' && <button type="button" onClick={() => {setMode('signin');setError('');setMessage('');}} className="w-full text-sm text-slate-400 py-1">Back to sign in</button>}
       </form>
+      </main>
+      <LandingDetails />
     </div>
   );
 
