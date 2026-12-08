@@ -1,5 +1,5 @@
 import { Check, QrCode, Search, Share2, MessageCircle } from 'lucide-react';
-import { TobyMascot } from '@/components/TobyMascot';
+import { TobyLoginMascot } from '@/components/TobyLoginMascot';
 
 // Plan details mirror PaywallModal.tsx and the Terms of Service:
 // 7-day / 10-search free trial, then $7.99/month or $59.99/year (50 searches per month).
@@ -19,7 +19,7 @@ interface HeroProps { onCreateAccount: () => void; }
 export function LandingHero({ onCreateAccount }: HeroProps) {
   return (
     <div className="text-center lg:text-left">
-      <TobyMascot size={128} className="mx-auto lg:mx-0 mb-4 rounded-3xl" />
+      <TobyLoginMascot size={128} className="mx-auto lg:mx-0 mb-4 rounded-3xl" />
       <p className="text-xs font-semibold uppercase tracking-widest text-emerald-400">Your AI savings detective</p>
       <h1 className="mt-2 text-3xl sm:text-4xl lg:text-5xl font-bold leading-tight">Find coupons, local deals &amp; rebates near you in seconds</h1>
       <p className="mt-4 text-base sm:text-lg text-slate-300">Stop overpaying. Tell Toby what you&rsquo;re shopping for and he&rsquo;ll dig up the best coupons, deals and rebates from stores and restaurants near you.</p>
