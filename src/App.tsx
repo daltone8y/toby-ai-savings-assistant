@@ -418,16 +418,18 @@ export default function App() {
 
         {/* Results */}
         {result && !isLoading && !error && (
-          <ResultsDashboard
-            result={result}
-            zipCode={settings.zipCode}
-            onPaywall={requestPaywall}
-            unlocked={unlocked}
-            pendingTrigger={pendingTrigger}
-            onActionComplete={() => setPendingTrigger(null)}
-            onNewSearch={handleNewSearch}
-          />
-          <DealConversation result={result} />
+          <>
+            <ResultsDashboard
+              result={result}
+              zipCode={settings.zipCode}
+              onPaywall={requestPaywall}
+              unlocked={unlocked}
+              pendingTrigger={pendingTrigger}
+              onActionComplete={() => setPendingTrigger(null)}
+              onNewSearch={handleNewSearch}
+            />
+            <DealConversation result={result} />
+          </>
         )}
 
         {/* Hero / welcome screen */}
