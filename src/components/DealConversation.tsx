@@ -41,7 +41,7 @@ function answerQuestion(question: string, result: SearchResult): string {
     const local = deals.filter(d => d.isLocal);
     return local.length
       ? local.slice(0, 4).map(d => `${d.businessName}: ${d.distance || 'distance not verified'}.`).join('\n')
-      : 'This report does not contain a verified local listing or distance. I won't guess how far away a deal is.';
+      : "This report does not contain a verified local listing or distance. I won't guess how far away a deal is.";
   }
   return `I found ${deals.length} offers for ${result.query}. ${result.summary} You can ask me which offer has the largest stated savings, compare the leading offers, or review their restrictions. I only use information included in this deal report.`;
 }
