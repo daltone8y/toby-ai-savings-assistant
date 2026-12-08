@@ -45,6 +45,8 @@ jobs:
         run: npm run typecheck
       - name: Production build
         run: npm run build
+      - name: Toby PWA manifest, icon, and service-worker checks
+        run: npm run check:pwa-assets
       - name: Deal extraction regression checks
         run: npm run check:extraction
       - name: Stripe webhook and license regression checks
