@@ -76,7 +76,7 @@ end;
 $$;
 
 
--- New accounts receive exactly one trial row, and the trial starts at the
+-- New accounts receive exactly one free-allowance row, and the free allowance starts at the
 -- first search attempt. Failed searches can refund usage without restarting time.
 do $$
 declare
@@ -88,23 +88,23 @@ declare
 begin
  insert into auth.users(id,email) values(trial_id,'trial-test@example.invalid');
  v:=public.get_search_quota(trial_id,false);
- if v->>'periodType'<>'trial' or (v->>'limit')::int<>10 or (v->>'remaining')::int<>10
+ if v->>'periodType'<>'lifetime' or (v->>'limit')::int<>10 or (v->>'remaining')::int<>10
  then raise exception 'New account trial did not initialize: %',v; end if;
  for i in 1..10 loop
   v:=public.reserve_search_quota(trial_id,false);
   if (v->>'allowed')::boolean is distinct from true
     or (v->>'used')::int<>i or (v->>'remaining')::int<>10-i
-  then raise exception 'Trial search % failed: %',i,v; end if;
+  then raise exception 'Free allowance search % failed: %',i,v; end if;
  end loop;
  v:=public.reserve_search_quota(trial_id,false);
  if (v->>'allowed')::boolean is distinct from false
- then raise exception 'Trial 11th search was allowed: %',v; end if;
+ then raise exception 'Free allowance 11th search was allowed: %',v; end if;
  select started_at into v_started_at from public.toby_trials where user_id=trial_id;
  perform public.release_search_quota(trial_id,'free',false,public.current_period_start());
  select to_jsonb(t) into v from public.toby_trials t where user_id=trial_id;
  select started_at into v_started_at_after from public.toby_trials where user_id=trial_id;
- if (v->>'used')::int<>9 then raise exception 'Trial refund did not decrement usage through the period-aware overload: %',v; end if;
- if v_started_at_after is distinct from v_started_at then raise exception 'Trial refund unexpectedly restarted the trial clock'; end if;
+ if (v->>'used')::int<>9 then raise exception 'Free allowance refund did not decrement usage through the period-aware overload: %',v; end if;
+ if v_started_at_after is distinct from v_started_at then raise exception 'Free allowance refund unexpectedly restarted the trial clock'; end if;
  update public.toby_trials set expires_at=now()-interval '1 second' where user_id=trial_id;
  v:=public.get_search_quota(trial_id,false);
  if (v->>'remaining')::int<>1 then raise exception 'Legacy expires_at incorrectly removed remaining free searches: %',v; end if;
@@ -121,7 +121,7 @@ set local role authenticated;
 do $$ declare v jsonb; begin
  v:=public.get_my_quota();
  if (v->>'periodType')<>'trial' or (v->>'limit')::int<>10 or (v->>'remaining')::int<>0
- then raise exception 'Trial authenticated quota read failed: %',v; end if;
+ then raise exception 'Free allowance authenticated quota read failed: %',v; end if;
 end $$;
 reset role;
 rollback;
