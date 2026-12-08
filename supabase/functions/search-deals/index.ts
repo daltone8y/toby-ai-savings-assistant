@@ -5,6 +5,7 @@ import { sealJson, getUnlockSecret, type SecretStore } from "../_shared/crypto.t
 import { clientIp, consumeRateLimit } from "../_shared/rateLimit.ts";
 import { extractExpirationDate, extractSavings } from "../_shared/extraction.ts";
 import {
+  canShowExactDistance,
   describeUserArea,
   extractAddress,
   formatMiles,
@@ -709,11 +710,15 @@ async function assessDealArea(
   // "local". With city-only profile data, compare geocoded points to the
   // saved city centroid for a conservative same-metro decision, but never
   // display mileage from a city centroid.
-  if (userLocation.precision !== "zip" || !userLocation.point) {
+  if (!canShowExactDistance(userLocation, address)) {
+    const needsUserZip = userLocation.precision !== "zip";
+    const missingStreetNote = "The listing does not include a street address, so an exact store distance is unavailable.";
     if (sameCity) {
       return {
         label: promoted,
-        note: where + " — in your city. Add a ZIP code in your profile for an exact distance.",
+        note: needsUserZip
+          ? where + " — in your city. Add a ZIP code in your profile for an exact distance."
+          : where + " — in your city. " + missingStreetNote,
         isLocal: true,
       };
     }
@@ -739,14 +744,18 @@ async function assessDealArea(
     if (!isWithinSameMetro(cityMiles)) {
       return {
         label: "outside-area",
-        note: where + " — outside the local area around your saved city. Add a ZIP code for a more precise distance.",
+        note: needsUserZip
+          ? where + " — outside the local area around your saved city. Add a ZIP code for a more precise distance."
+          : where + " — outside the local area around your saved city. " + missingStreetNote,
         isLocal: false,
       };
     }
 
     return {
       label: promoted,
-      note: where + " — within the local area around your saved city. Add a ZIP code for an exact distance.",
+      note: needsUserZip
+        ? where + " — within the local area around your saved city. Add a ZIP code for an exact distance."
+        : where + " — within the local area around your saved city. " + missingStreetNote,
       isLocal: true,
     };
   }
