@@ -9,18 +9,18 @@ declare
  v_current_used bigint;
 begin
  v:=public.get_search_quota(free_id,false);
- if v->>'plan'<>'free' or (v->>'limit')::int<>5 or (v->>'used')::int<>0 or (v->>'remaining')::int<>5 or v->>'periodType'<>'monthly'
- then raise exception 'Free monthly reset failed: %',v; end if;
- for i in 1..5 loop
+ if v->>'plan'<>'free' or (v->>'limit')::int<>10 or (v->>'used')::int<>0 or (v->>'remaining')::int<>10 or v->>'periodType'<>'lifetime'
+ then raise exception 'Free lifetime allowance initialization failed: %',v; end if;
+ for i in 1..10 loop
   v:=public.reserve_search_quota(free_id,false);
-  if (v->>'allowed')::boolean is distinct from true or (v->>'used')::int<>i or (v->>'remaining')::int<>5-i
-  then raise exception 'Free search % failed: %',i,v; end if;
+  if (v->>'allowed')::boolean is distinct from true or (v->>'used')::int<>i or (v->>'remaining')::int<>10-i
+  then raise exception 'Free allowance search % failed: %',i,v; end if;
  end loop;
  v:=public.reserve_search_quota(free_id,false);
- if (v->>'allowed')::boolean is distinct from false then raise exception 'Free 6th search allowed: %',v; end if;
+ if (v->>'allowed')::boolean is distinct from false then raise exception 'Free 11th search allowed: %',v; end if;
  perform public.release_search_quota(free_id,'free',false);
  v:=public.reserve_search_quota(free_id,false);
- if (v->>'allowed')::boolean is distinct from true or (v->>'used')::int<>5 then raise exception 'Free refund failed: %',v; end if;
+ if (v->>'allowed')::boolean is distinct from true or (v->>'used')::int<>10 then raise exception 'Free allowance refund failed: %',v; end if;
 
  v:=public.get_search_quota(plus_id,false);
  if v->>'plan'<>'plus' or (v->>'limit')::int<>50 or (v->>'used')::int<>0 or (v->>'remaining')::int<>50
@@ -49,7 +49,7 @@ begin
  values(free_id,'plus','active',now()+interval '30 days')
  on conflict(user_id) do update set plan='plus',status='active',current_period_end=excluded.current_period_end;
  v:=public.get_search_quota(free_id,false);
- if v->>'plan'<>'plus' or (v->>'used')::int<>5 or (v->>'remaining')::int<>45
+ if v->>'plan'<>'plus' or (v->>'used')::int<>0 or (v->>'remaining')::int<>50
  then raise exception 'Upgrade accounting failed: %',v; end if;
 
  update public.subscriptions set status='canceled',current_period_end=now()+interval '1 day' where user_id=plus_id;
