@@ -120,7 +120,7 @@ select set_config('request.jwt.claims','{"sub":"00000000-0000-4000-8000-00000000
 set local role authenticated;
 do $$ declare v jsonb; begin
  v:=public.get_my_quota();
- if (v->>'periodType')<>'trial' or (v->>'limit')::int<>10 or (v->>'remaining')::int<>0
+ if (v->>'periodType')<>'lifetime' or (v->>'limit')::int<>10 or (v->>'remaining')::int<>0
  then raise exception 'Free allowance authenticated quota read failed: %',v; end if;
 end $$;
 reset role;
