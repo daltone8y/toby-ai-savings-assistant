@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Settings as SettingsIcon, AlertCircle, RotateCcw, BadgeCheck } from 'lucide-react';
 import { SearchBar } from '@/components/SearchBar';
 import { ResultsDashboard } from '@/components/ResultsDashboard';
+import { DealConversation } from '@/components/DealConversation';
 import { SettingsPanel } from '@/components/SettingsPanel';
 import { AccountMenu } from '@/components/AccountMenu';
 import { MyDealsPanel } from '@/components/MyDealsPanel';
@@ -426,6 +427,7 @@ export default function App() {
             onActionComplete={() => setPendingTrigger(null)}
             onNewSearch={handleNewSearch}
           />
+          <DealConversation result={result} />
         )}
 
         {/* Hero / welcome screen */}
