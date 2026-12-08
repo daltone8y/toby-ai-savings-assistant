@@ -5,7 +5,6 @@ import { sealJson, getUnlockSecret, type SecretStore } from "../_shared/crypto.t
 import { clientIp, consumeRateLimit } from "../_shared/rateLimit.ts";
 import { extractExpirationDate, extractSavings } from "../_shared/extraction.ts";
 import {
-  SAME_METRO_MILES,
   describeUserArea,
   extractAddress,
   formatMiles,
