@@ -52,7 +52,7 @@ assert.match(search, /reserveSearch\(supabase, user\.id, isOwner\)/);
 assert.match(search, /releaseSearch\(supabase, user\.id, reservation\.quota\.plan, isOwner, reservation\.quota\.periodStart\)/, 'failed searches refund the exact reserved quota period');
 assert.match(search, /readQuota\(supabase, user\.id, isOwner\)/);
 assert.match(search, /isOwner \|\| \(\s*reservation\.quota\.plan === "free"\s*&&\s*reservation\.quota\.used <= reservation\.quota\.limit/s);
-assert.match(search, /five free searches this month/i);
+assert.doesNotMatch(search, /five free searches this month/i);
 assert.match(search, /you've used all 10 free searches/i);
 assert.doesNotMatch(search, /7-day trial has ended/i);
 assert.match(search, /No charge has been made/i);
@@ -88,4 +88,4 @@ assert.match(webhook, /customer\.subscription\.created/);
 assert.match(webhook, /customer\.subscription\.updated/);
 assert.match(webhook, /customer\.subscription\.deleted/);
 
-console.log('monthly quota, trial, owner entitlement, and subscription regression checks passed');
+console.log('monthly quota, one-time free allowance, owner entitlement, and subscription regression checks passed');
