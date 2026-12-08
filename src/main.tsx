@@ -13,3 +13,14 @@ createRoot(document.getElementById('root')!).render(
     {legalKind ? <LegalPage kind={legalKind} /> : <TobyAccessGate><App /></TobyAccessGate>}
   </StrictMode>
 );
+
+
+// Register Toby's production-only offline shell. Runtime config, account data,
+// APIs, and payment endpoints are intentionally excluded from the cache.
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {
+      // PWA support is optional; registration failure must never block Toby.
+    });
+  });
+}
