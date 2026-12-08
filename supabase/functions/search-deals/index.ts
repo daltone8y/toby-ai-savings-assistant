@@ -278,10 +278,11 @@ function extractPromoCode(content: string, searchTerm = ""): string | undefined 
     "BOX", "TAKE", "TAKEN", "GIVE", "GIVEN", "ENTER", "APPLYING",
   ]);
   const patterns = [
-    /\buse\s+(?:the\s+)?(?:(?:promo|coupon)\s+)?code\s+([A-Z0-9]{3,20})\b/i,
-    /\benter\s+(?:the\s+)?(?:(?:promo|coupon)\s+)?code\s+([A-Z0-9]{3,20})\b/i,
-    /\bapply\s+(?:the\s+)?(?:(?:promo|coupon)\s+)?code\s+([A-Z0-9]{3,20})\b/i,
-    /\bredeem\s+(?:the\s+)?(?:(?:promo|coupon)\s+)?code\s+([A-Z0-9]{3,20})\b/i,
+    /\buse\s+(?:the\s+)?(?:(?:promo|coupon)\s+)?code\s+([A-Z0-9]{3,20})\s+(?:at|during)\s+(?:the\s+)?checkout\b/i,
+    /\benter\s+(?:the\s+)?(?:(?:promo|coupon)\s+)?code\s+([A-Z0-9]{3,20})\s+(?:at|during)\s+(?:the\s+)?checkout\b/i,
+    /\bapply\s+(?:the\s+)?(?:(?:promo|coupon)\s+)?code\s+([A-Z0-9]{3,20})\s+(?:at|during)\s+(?:the\s+)?checkout\b/i,
+    /\bredeem\s+(?:the\s+)?(?:(?:promo|coupon)\s+)?code\s+([A-Z0-9]{3,20})\s+(?:at|during)\s+(?:the\s+)?checkout\b/i,
+    /\buse\s+(?:the\s+)?(?:(?:promo|coupon)\s+)?code\s+([A-Z0-9]{3,20})\s+when\s+you\s+check\s+out\b/i,
   ];
   const searchTerms = new Set(searchTerm.toUpperCase().match(/[A-Z0-9]{3,}/g) || []);
   for (const pattern of patterns) {
