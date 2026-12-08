@@ -1,10 +1,35 @@
 {
-  "name":"Toby — AI Savings Search Engine",
-  "short_name":"Toby",
-  "start_url":"/",
-  "scope":"/",
-  "display":"standalone",
-  "background_color":"#0f172a",
-  "theme_color":"#0f172a",
-  "icons":[{"src":"https://github.com/user-attachments/assets/27f7313f-77ff-48d1-8252-d6d7853e3983","sizes":"512x512","type":"image/webp","purpose":"any"}]
+  "name": "Toby — AI Savings Search Engine",
+  "short_name": "Toby",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "/toby-icon-192-20261208.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/toby-mascot-20261208.webp",
+      "sizes": "512x512",
+      "type": "image/webp",
+      "purpose": "any"
+    }
+  ],
+  "id": "/",
+  "description": "Toby finds coupons, local deals, rebates, and practical savings strategies.",
+  "display_override": [
+    "standalone",
+    "minimal-ui"
+  ],
+  "lang": "en-US",
+  "categories": [
+    "shopping",
+    "finance",
+    "lifestyle"
+  ]
 }
