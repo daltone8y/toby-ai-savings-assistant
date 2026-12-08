@@ -8,6 +8,7 @@ import {
   describeUserArea,
   extractAddress,
   formatMiles,
+  hasLocalSpecificity,
   geocodeAddress,
   haversineMiles,
   isWithinSameMetro,
@@ -332,9 +333,7 @@ function detectLocation(
   // Pillar B (Local Deals) — needs real evidence of local specificity
   if (pillar === "B") {
     // Evidence that a specific store/location is mentioned
-    const hasSpecificLocation =
-      /in\s+your\s+area|at\s+your\s+local|near\s+you/.test(content) ||
-      (!!zipCode && content.includes(zipCode));
+    const hasSpecificLocation = hasLocalSpecificity(content, zipCode);
 
     // Check if a favorite store is specifically mentioned
     const mentionedStores = (favoriteStores || []).filter((store) => {
