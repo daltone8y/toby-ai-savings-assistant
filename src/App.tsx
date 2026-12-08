@@ -437,7 +437,7 @@ export default function App() {
           <>
           <MyDealsPanel onSearch={handleSearch} />
           <div className="flex flex-col items-center text-center pt-8 sm:pt-12 animate-fade-in">
-            <TobyMascot size={180} className="mb-6" />
+            <TobyMascot size={180} variant="welcome" className="mb-6" />
             <h1 className="text-3xl sm:text-4xl font-bold text-white mb-3 max-w-2xl">
               Your AI Savings Search Engine
             </h1>
