@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {
   extractAddress,
   haversineMiles,
+  hasLocalSpecificity,
   isValidZip,
   isWithinSameMetro,
   parseCensusAddress,
@@ -23,6 +24,12 @@ assert.equal(isValidZip("32801"), true);
 assert.equal(isValidZip("32801-1234"), true);
 assert.equal(isValidZip("3280"), false);
 assert.equal(isValidZip("ABCDE"), false);
+
+assert.equal(hasLocalSpecificity("Special offers in ZIP 32801.", "32801"), true);
+assert.equal(hasLocalSpecificity("Special offers in ZIP 32802.", "32801"), false);
+assert.equal(hasLocalSpecificity("Special offers in ZIP 32801.", "32801-1234"), true);
+assert.equal(hasLocalSpecificity("Deals available near you today.", "32801"), true);
+assert.equal(hasLocalSpecificity("A 20% discount at checkout.", "32801"), false);
 
 assert.deepEqual(extractAddress("Visit us at 123 Main St, Orlando, FL 32801."), {
   line: "123 Main St",
