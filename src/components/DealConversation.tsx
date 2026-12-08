@@ -4,9 +4,13 @@ import type { SearchResult } from '@/types';
 
 type Props = { result: SearchResult };
 
+interface RecognitionResultLike {
+  readonly 0: { readonly transcript: string };
+  readonly isFinal: boolean;
+}
 interface RecognitionLike {
   lang: string;
-  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onresult: ((event: { results: ArrayLike<RecognitionResultLike> }) => void) | null;
   onend: (() => void) | null;
   onerror: (() => void) | null;
   start: () => void;
@@ -35,25 +39,26 @@ function answerQuestion(question: string, result: SearchResult): string {
     }
     return `Based on the savings estimates shown in this report, ${best.businessName} has the largest stated estimate at ${money(best.estimatedSavings)}. The estimate is ${best.savingsConfidence} confidence, so treat it as an estimate, not a guaranteed saving. Check the offer conditions before buying.`;
   }
-  if (/compare|difference|versus|\bvs\b|which.*(cheaper|better)/.test(q)) {
+  if (/compare|difference|versus|\\bvs\\b|which.*(cheaper|better)/.test(q)) {
     return sorted.slice(0, 3).map((deal, i) =>
       `${i + 1}. ${deal.businessName}: estimated savings ${money(deal.estimatedSavings)}; ${deal.savingsConfidence} confidence. ${deal.offerDetails?.length ? `Conditions: ${deal.offerDetails.join('; ')}` : 'No detailed restrictions were listed in the source.'}`
-    ).join('\n');
+    ).join('\\n');
   }
   if (/restriction|condition|expire|expiration|eligible|fine print|code|how.*(use|redeem)|redeem/.test(q)) {
     const matching = deals.filter(d => {
       const haystack = [d.businessName, d.description, ...(d.offerDetails ?? []), ...d.steps, d.expirationDate ?? ''].join(' ').toLowerCase();
-      return q.split(/\W+/).some(word => word.length > 3 && haystack.includes(word));
+      const terms = q.split(/\\W+/).filter(word => word.length > 3 && !['what', 'about', 'there', 'their', 'does', 'have', 'from', 'with', 'this', 'that'].includes(word));
+      return terms.some(word => haystack.includes(word));
     });
     const chosen = matching.length ? matching : deals.slice(0, 3);
     return chosen.slice(0, 3).map(d =>
       `${d.businessName}: ${d.offerDetails?.length ? d.offerDetails.join('; ') : 'The source did not provide detailed restrictions.'} ${d.expirationDate ? `Listed expiration: ${d.expirationDate}.` : ''} Steps: ${d.steps.length ? d.steps.join('; ') : 'Check the offer page for redemption steps.'}`
-    ).join('\n');
+    ).join('\\n');
   }
   if (/local|nearby|distance|miles|close/.test(q)) {
     const local = deals.filter(d => d.isLocal);
     return local.length
-      ? local.slice(0, 4).map(d => `${d.businessName}: ${d.distance || 'distance not verified'}.`).join('\n')
+      ? local.slice(0, 4).map(d => `${d.businessName}: ${d.distance || 'distance not verified'}.`).join('\\n')
       : "This report does not contain a verified local listing or distance. I won't guess how far away a deal is.";
   }
   return `I found ${deals.length} offers for ${result.query}. ${result.summary} You can ask me which offer has the largest stated savings, compare the leading offers, or review their restrictions. I only use information included in this deal report.`;
@@ -65,6 +70,7 @@ export function DealConversation({ result }: Props) {
   const [listening, setListening] = useState(false);
   const [voiceMessage, setVoiceMessage] = useState('');
   const recognitionRef = useRef<RecognitionLike | null>(null);
+  const transcriptRef = useRef('');
 
   useEffect(() => () => {
     recognitionRef.current?.stop();
@@ -82,7 +88,7 @@ export function DealConversation({ result }: Props) {
   const speak = (answer: string) => {
     if (!('speechSynthesis' in window)) return;
     window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(answer.replace(/\n/g, '. '));
+    const utterance = new SpeechSynthesisUtterance(answer.replace(/\\n/g, '. '));
     utterance.rate = 0.96;
     utterance.pitch = 1;
     window.speechSynthesis.speak(utterance);
@@ -96,19 +102,28 @@ export function DealConversation({ result }: Props) {
       return;
     }
     setVoiceMessage('');
+    transcriptRef.current = '';
     const recognition = new Recognition();
     recognition.lang = navigator.language || 'en-US';
     recognition.onresult = event => {
-      const transcript = Array.from(event.results).map(item => item[0]?.transcript ?? '').join(' ').trim();
-      if (transcript) ask(transcript);
+      let finalTranscript = '';
+      for (let i = 0; i < event.results.length; i += 1) {
+        if (event.results[i].isFinal) finalTranscript += `${event.results[i][0]?.transcript ?? ''} `;
+      }
+      transcriptRef.current = finalTranscript.trim();
     };
     recognition.onerror = () => {
       setListening(false);
+      recognitionRef.current = null;
+      transcriptRef.current = '';
       setVoiceMessage('I could not hear that. Please try again or type your question.');
     };
     recognition.onend = () => {
       setListening(false);
       recognitionRef.current = null;
+      const spokenQuestion = transcriptRef.current.trim();
+      transcriptRef.current = '';
+      if (spokenQuestion) ask(spokenQuestion);
     };
     recognitionRef.current = recognition;
     setListening(true);
@@ -117,6 +132,7 @@ export function DealConversation({ result }: Props) {
     } catch {
       setListening(false);
       recognitionRef.current = null;
+      transcriptRef.current = '';
       setVoiceMessage('The microphone could not start. Please try again or type your question.');
     }
   };
