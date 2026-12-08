@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Settings as SettingsIcon, AlertCircle, RotateCcw, BadgeCheck } from 'lucide-react';
 import { SearchBar } from '@/components/SearchBar';
 import { ResultsDashboard } from '@/components/ResultsDashboard';
+import { DealConversation } from '@/components/DealConversation';
 import { SettingsPanel } from '@/components/SettingsPanel';
 import { AccountMenu } from '@/components/AccountMenu';
 import { MyDealsPanel } from '@/components/MyDealsPanel';
@@ -226,13 +227,26 @@ export default function App() {
   }, []);
 
   const handleSearch = useCallback(
-    async (query: string) => {
+    async (query: string, speakReply = false) => {
       setIsLoading(true);
       setError(null);
       setSettingsSavedNotice(false);
       try {
         const data = await searchDealsLive(query, settings);
         setResult(data);
+        if (speakReply && 'speechSynthesis' in window) {
+          const topDeals = data.deals.slice(0, 2).map(deal =>
+            `${deal.businessName}. ${deal.description}`
+          ).join('. ');
+          const spokenReply = data.deals.length
+            ? `I found ${data.deals.length} deals for ${query}. ${data.summary} ${topDeals}`
+            : `I searched for ${query}. ${data.summary}`;
+          window.speechSynthesis.cancel();
+          const utterance = new SpeechSynthesisUtterance(spokenReply.slice(0, 1200));
+          utterance.rate = 0.96;
+          utterance.pitch = 1;
+          window.speechSynthesis.speak(utterance);
+        }
         await refreshQuota();
       } catch (err) {
         if (err instanceof SearchLimitError) {
@@ -404,15 +418,18 @@ export default function App() {
 
         {/* Results */}
         {result && !isLoading && !error && (
-          <ResultsDashboard
-            result={result}
-            zipCode={settings.zipCode}
-            onPaywall={requestPaywall}
-            unlocked={unlocked}
-            pendingTrigger={pendingTrigger}
-            onActionComplete={() => setPendingTrigger(null)}
-            onNewSearch={handleNewSearch}
-          />
+          <>
+            <ResultsDashboard
+              result={result}
+              zipCode={settings.zipCode}
+              onPaywall={requestPaywall}
+              unlocked={unlocked}
+              pendingTrigger={pendingTrigger}
+              onActionComplete={() => setPendingTrigger(null)}
+              onNewSearch={handleNewSearch}
+            />
+            <DealConversation result={result} />
+          </>
         )}
 
         {/* Hero / welcome screen */}
