@@ -238,9 +238,11 @@ export default function App() {
           const topDeals = data.deals.slice(0, 2).map(deal =>
             `${deal.businessName}. ${deal.description}`
           ).join('. ');
-          const spokenReply = data.deals.length
-            ? `I found ${data.deals.length} deals for ${query}. ${data.summary} ${topDeals}`
-            : `I searched for ${query}. ${data.summary}`;
+          const spokenReply = data.conversational
+            ? data.summary
+            : data.deals.length
+              ? `I found ${data.deals.length} deals for ${query}. ${data.summary} ${topDeals}`
+              : `I searched for ${query}. ${data.summary}`;
           window.speechSynthesis.cancel();
           const utterance = new SpeechSynthesisUtterance(spokenReply.slice(0, 1200));
           utterance.rate = 0.96;
@@ -365,7 +367,7 @@ export default function App() {
         <div className="mb-6">
           <div className="max-w-3xl mx-auto mb-3 flex items-center justify-between gap-3 rounded-xl border border-slate-700/70 bg-slate-900/70 px-4 py-2.5 text-sm" aria-live="polite">
             <span className="text-slate-300 font-medium">Searches remaining</span>
-            {quota ? quota.unlimited ? <span className="font-semibold text-emerald-300">{quota.used} searches used · Unlimited access</span> : <span className={quota.remaining === 0 ? 'font-semibold text-amber-300' : 'font-semibold text-emerald-300'}>{quota.used} used · {quota.remaining} of {quota.limit} {quota.periodType === 'trial' ? 'free searches left' : 'searches remaining this month'}</span> : <span className="text-slate-500">Checking…</span>}
+            {quota ? quota.unlimited ? <span className="font-semibold text-emerald-300">{quota.used} searches used · Unlimited access</span> : <span className={quota.remaining === 0 ? 'font-semibold text-amber-300' : 'font-semibold text-emerald-300'}>{quota.used} used · {quota.remaining} of {quota.limit} {quota.periodType === 'lifetime' ? 'free searches left' : 'searches remaining this month'}</span> : <span className="text-slate-500">Checking…</span>}
           </div>
           <SearchBar onSearch={handleSearch} isLoading={isLoading} initialValue={result?.query ?? sharedQuery} />
         </div>
@@ -418,18 +420,17 @@ export default function App() {
 
         {/* Results */}
         {result && !isLoading && !error && (
-          <>
-            <ResultsDashboard
-              result={result}
-              zipCode={settings.zipCode}
-              onPaywall={requestPaywall}
-              unlocked={unlocked}
-              pendingTrigger={pendingTrigger}
-              onActionComplete={() => setPendingTrigger(null)}
-              onNewSearch={handleNewSearch}
-            />
-            <DealConversation result={result} />
-          </>
+          result.conversational ? (
+            <div className="mx-auto mt-8 flex max-w-2xl items-center gap-4 rounded-2xl border border-emerald-500/20 bg-slate-900/80 p-6" role="status" aria-live="polite">
+              <TobyMascot size={76} className="flex-shrink-0" />
+              <p className="text-base leading-relaxed text-slate-100">{result.summary}</p>
+            </div>
+          ) : (
+            <>
+              <ResultsDashboard result={result} zipCode={settings.zipCode} onPaywall={requestPaywall} unlocked={unlocked} pendingTrigger={pendingTrigger} onActionComplete={() => setPendingTrigger(null)} onNewSearch={handleNewSearch} />
+              <DealConversation result={result} />
+            </>
+          )
         )}
 
         {/* Hero / welcome screen */}
