@@ -1,8 +1,8 @@
-interface TobyMascotProps { size?: number; className?: string; digging?: boolean; }
-export function TobyMascot({ size = 200, className = '', digging = false }: TobyMascotProps) {
+interface TobyMascotProps { size?: number; className?: string; digging?: boolean; variant?: 'search' | 'welcome'; }
+export function TobyMascot({ size = 200, className = '', digging = false, variant = 'search' }: TobyMascotProps) {
   return (
     <img
-      src="https://github.com/user-attachments/assets/27f7313f-77ff-48d1-8252-d6d7853e3983"
+      src={variant === "welcome" ? "/toby-welcome-20261208.webp" : "/toby-mascot-20261208.webp"}
       width={size}
       height={size}
       className={className}
