@@ -65,6 +65,14 @@ export function isValidZip(value: string): boolean {
   return /^\d{5}(-\d{4})?$/.test(value.trim());
 }
 
+/** Local-deal evidence must match the user's ZIP, not just any ZIP in a snippet. */
+export function hasLocalSpecificity(content: string, zipCode?: string): boolean {
+  const nearbyPhrase = /in\s+your\s+area|at\s+your\s+local|near\s+you/i.test(content);
+  const zip = (zipCode ?? "").trim().slice(0, 5);
+  const matchingZip = /^\d{5}$/.test(zip) && new RegExp(`\\b${zip}\\b`).test(content);
+  return nearbyPhrase || matchingZip;
+}
+
 export function haversineMiles(a: GeoPoint, b: GeoPoint): number {
   const toRad = (deg: number) => (deg * Math.PI) / 180;
   const dLat = toRad(b.lat - a.lat);
@@ -292,6 +300,11 @@ export async function resolveUserLocation(
 
 /** A business this far from a city centroid is not "local" to that user. */
 export const SAME_METRO_MILES = 40;
+
+/** True only when a point falls within Toby's conservative local-area radius. */
+export function isWithinSameMetro(miles: number): boolean {
+  return Number.isFinite(miles) && miles >= 0 && miles <= SAME_METRO_MILES;
+}
 
 export function describeUserArea(location: UserLocation): string {
   const parts = [location.city, location.state].filter(Boolean);
