@@ -37,7 +37,7 @@ export function PaywallModal({ trigger, onClose, onUnlocked, onCheckoutStart, qu
 
   if (!trigger) return null;
 
-  const isTrial = quota?.plan === 'free' && quota?.periodType === 'trial';
+  const isFreeAllowance = quota?.plan === 'free' && quota?.periodType === 'lifetime';
   const isPlus = quota?.plan === 'plus';
   const priceLabel = billingInterval === 'year' ? '$59.99' : '$7.99';
   const intervalLabel = billingInterval === 'year' ? ' / year' : ' / month';
@@ -96,14 +96,14 @@ export function PaywallModal({ trigger, onClose, onUnlocked, onCheckoutStart, qu
           <div className="text-center mb-5">
             <p className="text-slate-300 text-sm mb-3">
               {trigger.type === 'upgrade'
-                ? isTrial
+                ? isFreeAllowance
                   ? 'You can upgrade now without using all 10 free searches. No card is required to use Toby for free, and no automatic charge will occur.'
                   : 'Choose Toby Plus to get 50 successful searches every month.'
                 : trigger.type !== 'search'
                 ? isPlus
                   ? 'Your Toby Plus plan is active. Refresh Toby and try this action again.'
                   : 'This action is included with Toby Plus. Your remaining search allowance is unchanged.'
-                : isTrial
+                : isFreeAllowance
                   ? 'You have used all 10 free searches. No charge has been made.'
                   : isPlus
                     ? "You've used all 50 Toby Plus searches for this month. Your allowance resets at the start of next month."
@@ -134,7 +134,7 @@ export function PaywallModal({ trigger, onClose, onUnlocked, onCheckoutStart, qu
                 ? 'Your Toby Plus search allowance resets at the start of each calendar month.'
                 : billingInterval === 'year'
                   ? '50 successful searches every month for $59.99 per year. Save $35.89 compared with monthly billing. Your subscription starts only after you choose Subscribe and complete Stripe Checkout.'
-                  : '50 successful searches every month for $7.99/month. Your subscription starts only after you choose Subscribe and complete Stripe Checkout; there is no automatic trial charge.'}
+                  : '50 successful searches every month for $7.99/month. Your subscription starts only after you choose Subscribe and complete Stripe Checkout; there is no automatic charge.'}
             </p>
           </div>
           <ul className="space-y-2.5 mb-6">
