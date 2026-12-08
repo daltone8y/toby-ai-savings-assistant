@@ -50,6 +50,8 @@ export interface SearchResult {
   summary: string;
   deals: Deal[];
   searchQueries: Record<Pillar, string>;
+  /** True when the input was a greeting handled without running a deal search. */
+  conversational?: boolean;
 }
 
 export interface UserSettings {
