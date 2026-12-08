@@ -1,8 +1,21 @@
-import { useState } from 'react';
-import { MessageCircle, Mic, Send, Volume2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { MessageCircle, Mic, MicOff, Send, Volume2 } from 'lucide-react';
 import type { SearchResult } from '@/types';
 
 type Props = { result: SearchResult };
+
+interface RecognitionLike {
+  lang: string;
+  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onend: (() => void) | null;
+  onerror: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+type SpeechWindow = Window & {
+  SpeechRecognition?: new () => RecognitionLike;
+  webkitSpeechRecognition?: new () => RecognitionLike;
+};
 
 function money(value?: number): string {
   return typeof value === 'number' && Number.isFinite(value) && value > 0
@@ -50,6 +63,13 @@ export function DealConversation({ result }: Props) {
   const [question, setQuestion] = useState('');
   const [messages, setMessages] = useState<Array<{ question: string; answer: string }>>([]);
   const [listening, setListening] = useState(false);
+  const [voiceMessage, setVoiceMessage] = useState('');
+  const recognitionRef = useRef<RecognitionLike | null>(null);
+
+  useEffect(() => () => {
+    recognitionRef.current?.stop();
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+  }, []);
 
   const ask = (value = question) => {
     const clean = value.trim();
@@ -69,28 +89,36 @@ export function DealConversation({ result }: Props) {
   };
 
   const startVoice = () => {
-    const speechWindow = window as Window & {
-      SpeechRecognition?: new () => {
-        lang: string; onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-        onend: (() => void) | null; onerror: (() => void) | null; start: () => void;
-      };
-      webkitSpeechRecognition?: new () => {
-        lang: string; onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-        onend: (() => void) | null; onerror: (() => void) | null; start: () => void;
-      };
-    };
+    const speechWindow = window as SpeechWindow;
     const Recognition = speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition;
-    if (!Recognition) return;
+    if (!Recognition) {
+      setVoiceMessage('Voice input is not supported in this browser. You can still type your question.');
+      return;
+    }
+    setVoiceMessage('');
     const recognition = new Recognition();
     recognition.lang = navigator.language || 'en-US';
     recognition.onresult = event => {
       const transcript = Array.from(event.results).map(item => item[0]?.transcript ?? '').join(' ').trim();
       if (transcript) ask(transcript);
     };
-    recognition.onerror = () => setListening(false);
-    recognition.onend = () => setListening(false);
+    recognition.onerror = () => {
+      setListening(false);
+      setVoiceMessage('I could not hear that. Please try again or type your question.');
+    };
+    recognition.onend = () => {
+      setListening(false);
+      recognitionRef.current = null;
+    };
+    recognitionRef.current = recognition;
     setListening(true);
-    recognition.start();
+    try {
+      recognition.start();
+    } catch {
+      setListening(false);
+      recognitionRef.current = null;
+      setVoiceMessage('The microphone could not start. Please try again or type your question.');
+    }
   };
 
   return (
@@ -120,10 +148,10 @@ export function DealConversation({ result }: Props) {
       )}
       <form onSubmit={event => { event.preventDefault(); ask(); }} className="flex items-center gap-2">
         <input value={question} onChange={event => setQuestion(event.target.value)} placeholder="Ask a follow-up question…" aria-label="Ask Toby a question" className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-3 text-sm text-white placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none" />
-        <button type="button" onClick={startVoice} disabled={listening} aria-label="Ask by voice" title="Ask by voice" className="rounded-xl bg-slate-800 p-3 text-emerald-300 disabled:opacity-60"><Mic className="w-5 h-5" /></button>
+        <button type="button" onClick={() => listening ? recognitionRef.current?.stop() : startVoice()} aria-label={listening ? "Stop listening" : "Ask by voice"} title={listening ? "Stop listening" : "Ask by voice"} className={`rounded-xl p-3 ${listening ? "bg-red-500 text-white" : "bg-slate-800 text-emerald-300"}`}>{listening ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}</button>
         <button type="submit" disabled={!question.trim()} aria-label="Send question" className="rounded-xl bg-emerald-500 p-3 text-slate-950 disabled:opacity-40"><Send className="w-5 h-5" /></button>
       </form>
-      {listening && <p role="status" className="mt-2 text-xs text-emerald-300">Toby is listening…</p>}
+      {(listening || voiceMessage) && <p role="status" aria-live="polite" className="mt-2 text-xs text-emerald-300">{listening ? "Toby is listening… Tap the microphone again when you are finished." : voiceMessage}</p>}
     </section>
   );
 }
