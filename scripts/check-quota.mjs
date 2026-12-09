@@ -26,7 +26,7 @@ assert.match(migration, /security invoker set search_path = ''/i, 'browser quota
 assert.match(migration, /revoke all on function public\.reserve_search_quota\(uuid, boolean\) from public, anon, authenticated/i);
 assert.match(migration, /grant execute on function public\.reserve_search_quota\(uuid, boolean\) to service_role/i);
 
-assert.match(plans, /monthlySearches: 5/);
+assert.match(plans, /monthlySearches: 10/, "Free fallback matches the 10-search lifetime allowance");
 assert.match(plans, /monthlySearches: 50/);
 assert.match(plans, /monthlyPriceCents: 799/);
 const stripeSetup = read('../scripts/setup-stripe-plans.ts');
