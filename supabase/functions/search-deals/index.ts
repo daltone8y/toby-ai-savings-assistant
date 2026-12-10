@@ -4,6 +4,7 @@ import { jsonResponse, resolveCors } from "../_shared/cors.ts";
 import { sealJson, getUnlockSecret, type SecretStore } from "../_shared/crypto.ts";
 import { clientIp, consumeRateLimit } from "../_shared/rateLimit.ts";
 import { extractExpirationDate, extractSavings } from "../_shared/extraction.ts";
+import { isRelevantSearchResult, deduplicateBySourceUrl } from "../_shared/searchQuality.ts";
 import {
   canShowExactDistance,
   describeUserArea,
@@ -514,34 +515,11 @@ function assessVerification(
 // ---------------------------------------------------------------------------
 
 function isRelevant(result: TavilyResult, term: string, pillar: string): boolean {
-  const text = `${result.title} ${result.content}`.toLowerCase();
-  const queryWords = term.toLowerCase().split(/\s+/).filter((w) => w.length > 2);
-  const matchedWords = queryWords.filter((w) => text.includes(w));
-
-  // Require at least one significant query word to appear in the result
-  if (matchedWords.length === 0 && queryWords.length > 0) return false;
-
-  // Filter out obvious junk pages
-  const junkPatterns = [
-    /404|not found|page not found|access denied|suspended domain/i,
-    /pinterest|facebook\.com\/(posts|photos)/i,
-    /login|sign\s*in\s*to\s*(?:continue|view)/i,
-    /are\s+you\s+a\s+robot|captcha/i,
-  ];
-  for (const pattern of junkPatterns) {
-    if (pattern.test(result.title) || pattern.test(result.url)) return false;
-  }
-
-  // For deal pillars (A, B, C), filter out pages with no deal-related terms
-  if (pillar !== "D") {
-    const dealTerms = /deal|offer|discount|sale|save|special|coupon|promo|rebate|clearance|bogo|cashback|cash\s*back|off\b/i;
-    if (!dealTerms.test(text)) return false;
-  }
-
-  // Filter out pages that are just navigation or category pages with no content
-  if ((result.content || "").trim().length < 50) return false;
-
-  return true;
+  return isRelevantSearchResult(
+    { title: result.title, url: result.url, content: result.content || "" },
+    term,
+    pillar,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -549,24 +527,9 @@ function isRelevant(result: TavilyResult, term: string, pillar: string): boolean
 // ---------------------------------------------------------------------------
 
 function deduplicateDeals(deals: DealResult[]): DealResult[] {
-  const seen = new Set<string>();
-  const result: DealResult[] = [];
-
-  for (const deal of deals) {
-    // Deduplicate by normalized URL
-    const normalizedUrl = deal.sourceUrl.replace(/\/$/, "").toLowerCase();
-    if (seen.has(normalizedUrl)) continue;
-
-    // Deduplicate by similar business name (first 30 chars, case-insensitive)
-    const nameKey = deal.businessName.substring(0, 30).toLowerCase().trim();
-    if (seen.has(nameKey)) continue;
-
-    seen.add(normalizedUrl);
-    seen.add(nameKey);
-    result.push(deal);
-  }
-
-  return result;
+  // Keep distinct offers from the same merchant. Only collapse the same
+  // source URL; the previous name-prefix rule hid separate promotions.
+  return deduplicateBySourceUrl(deals);
 }
 
 // ---------------------------------------------------------------------------

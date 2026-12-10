@@ -47,6 +47,8 @@ jobs:
         run: npm run build
       - name: Deal extraction regression checks
         run: npm run check:extraction
+      - name: Search quality regression checks
+        run: npm run check:search-quality
       - name: Geo and local-area regression checks
         run: npm run check:geo
       - name: Stripe webhook and license regression checks
