@@ -60,6 +60,8 @@ assert.match(app, /quota\.unlimited \?/);
 assert.match(app, /searches used · Unlimited access/);
 assert.match(paywall, /quota\?\.periodType === 'lifetime'/);
 assert.match(paywall, /No charge has been made/);
+assert.doesNotMatch(paywall, /5 free searches/i, 'paywall must not display the retired five-search allowance');
+assert.match(paywall, /Your free search allowance is used up\\. No charge has been made/, 'fallback paywall copy stays accurate without a stale monthly limit');
 assert.doesNotMatch(paywall, /7-day trial includes 10 searches/);
 assert.match(accessGate, /10 free searches\. No expiration/);
 assert.doesNotMatch(accessGate, /7 days/);
