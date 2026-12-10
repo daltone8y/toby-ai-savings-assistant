@@ -52,18 +52,21 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  const isStaticAsset = url.pathname.startsWith('/assets/')
-    || url.pathname === '/toby-mascot.webp'
+  const isHashedAsset = url.pathname.startsWith('/assets/');
+  const isBrandAsset = url.pathname === '/toby-mascot.webp'
     || url.pathname === '/toby-icon-512.webp'
     || url.pathname === '/apple-touch-icon.png'
     || url.pathname === '/favicon.ico';
 
-  if (!isStaticAsset) return;
+  if (!isHashedAsset && !isBrandAsset) return;
 
   event.respondWith((async () => {
     const cache = await caches.open(CACHE_NAME);
     const cached = await cache.match(request);
-    if (cached) return cached;
+
+    // Vite's fingerprinted assets are immutable; brand icons are network-first
+    // so a new Toby image replaces an older cached mascot as soon as possible.
+    if (isHashedAsset && cached) return cached;
     try {
       const response = await fetch(request);
       if (response.ok && response.type === 'basic') await cache.put(request, response.clone());
