@@ -45,6 +45,8 @@ jobs:
         run: npm run typecheck
       - name: Production build
         run: npm run build
+      - name: PWA manifest and service-worker regression checks
+        run: npm run check:pwa
       - name: Deal extraction regression checks
         run: npm run check:extraction
       - name: Search quality regression checks
