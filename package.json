@@ -17,7 +17,8 @@
     "check:quota": "node scripts/check-quota.mjs",
     "check:annual-paywall": "node scripts/check-annual-paywall-label.mjs",
     "check:geo": "npx --yes tsx@4.20.6 scripts/check-geo.ts",
-    "check:search-quality": "npx --yes tsx@4.20.6 scripts/check-search-quality.ts"
+    "check:search-quality": "npx --yes tsx@4.20.6 scripts/check-search-quality.ts",
+    "check:pwa": "node scripts/check-pwa.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.57.4",
