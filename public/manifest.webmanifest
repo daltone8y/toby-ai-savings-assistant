@@ -8,15 +8,15 @@
   "theme_color": "#0f172a",
   "icons": [
     {
-      "src": "/toby-mascot.webp",
+      "src": "/toby-icon-192.png",
       "sizes": "192x192",
-      "type": "image/webp",
+      "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/toby-icon-512.webp",
+      "src": "/toby-icon-512.png",
       "sizes": "512x512",
-      "type": "image/webp",
+      "type": "image/png",
       "purpose": "any"
     }
   ]
