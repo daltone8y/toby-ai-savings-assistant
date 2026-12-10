@@ -108,7 +108,7 @@ export function PaywallModal({ trigger, onClose, onUnlocked, onCheckoutStart, qu
                   : isPlus
                     ? "You've used all 50 Toby Plus searches for this month. Your allowance resets at the start of next month."
                     : quota?.plan === 'free'
-                      ? "You've used all 5 free searches for this month. You can choose Toby Plus if you'd like to continue."
+                      ? "Your free search allowance is used up. No charge has been made. You can choose Toby Plus if you'd like to continue."
                       : 'Your current free search allowance is used up. You can choose Toby Plus if you would like to continue.'}
             </p>
             {!isPlus && (
