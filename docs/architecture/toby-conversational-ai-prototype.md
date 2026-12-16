@@ -2,45 +2,52 @@
 
 ## Scope and safety boundary
 
-This prototype lives on `feature/toby-conversational-ai-prototype` and is not deployed. It is intentionally isolated from production. No production database, secrets, Stripe settings, Cloudflare deployment, or live user traffic are changed by this work.
+This prototype lives on `feature/toby-conversational-ai-prototype`. The browser preview is configured to use the separate `Toby Launch Testing` Supabase project (`rycqoqiawdijnfvbcgft`); production remains on its existing Supabase project and has not been changed. Do not merge this branch or deploy to production without explicit approval.
 
-## First milestone
+The `toby-chat` Edge Function has been deployed to the staging project only. It is active with JWT verification enabled. The Cloudflare Pages Preview environment has `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` configured for staging. No production Cloudflare variables were changed.
 
-Add a server-side conversational endpoint that:
-- authenticates the signed-in user;
-- sends the current turn and a small, bounded conversation history to the OpenAI Responses API;
-- exposes exactly one read-only-in-intent application tool, Toby's existing `search-deals` function;
-- invokes that tool with the user's own JWT so existing profile checks, quota reservation, rate limits, deal extraction and verification remain authoritative;
-- gives the model the result so it can explain findings conversationally;
-- limits each turn to one deal-search call and does not expose the model API key to the browser.
+## Delivered prototype
 
-The first prototype uses the Responses API directly rather than adding an SDK dependency. The endpoint expects server-side `OPENAI_API_KEY` plus the staging project's Supabase environment. It defaults to `gpt-5.4-mini`; `TOBY_AI_MODEL` is an optional override. The model is configurable rather than hard-coded. For initial cost-conscious testing, use `gpt-5.4-mini` (supports the Responses API and function calling); review current model pricing before increasing usage.
+The first milestone now includes:
 
-## Files
+- An authenticated server-side conversational endpoint at `supabase/functions/toby-chat/index.ts`.
+- Supabase JWT validation for the signed-in user.
+- A bounded conversation history and sanitized current deal-report context.
+- OpenAI Responses API integration using server-side `OPENAI_API_KEY`; the browser never receives that key.
+- One function tool, `search_toby_deals`, which delegates to the existing `search-deals` Edge Function using the user's bearer JWT and staging anon key.
+- A one-search-per-turn limit; the existing search function remains authoritative for search quota and deal validation.
+- UI wiring in `src/components/DealConversation.tsx` and `src/App.tsx` for conversational replies and refreshed search results.
+- Rate limiting using the shared `../_shared/rateLimit.ts` helper.
 
-- `supabase/functions/toby-chat/index.ts`: experimental authenticated conversation endpoint.
-- `supabase/config.toml`: enables JWT verification for the new function.
+The default model is `gpt-5.4-mini`; `TOBY_AI_MODEL` is an optional override. The endpoint requires the staging project's server-side Supabase settings plus `OPENAI_API_KEY`. `TOBY_CHAT_ALLOWED_ORIGINS` must include the active Cloudflare Preview origin(s).
 
-## Staging-only setup still required
+## Staging configuration
 
-1. Restore the existing `Toby Launch Testing` Supabase project if it is to be used; it was paused at the time this prototype was started.
-2. Configure `OPENAI_API_KEY`, `TOBY_AI_MODEL=gpt-5.4-mini`, and `TOBY_CHAT_ALLOWED_ORIGINS` only in that staging project. Do not paste the API key into chat or commit it to Git.
-3. Confirm the staging project's URL and publishable/anon key.
-4. Deploy this function only to staging after review and explicit approval.
-5. Wire the chat UI to `toby-chat` on a separate preview build configured entirely with the staging Supabase URL and anon key. Do not point a preview at production.
-6. Test authentication, tool invocation, quota enforcement, prompt injection resistance, malformed inputs, and no-search conversational turns. Keep deployment disabled until explicit approval; no deployment is part of this prototype work.
+- Supabase project: `Toby Launch Testing` (`rycqoqiawdijnfvbcgft`), region `us-east-1`.
+- Edge Function: `toby-chat`, active version 1, `verify_jwt = true`.
+- Existing staging functions `search-deals` and `create-checkout-session` remain present.
+- Cloudflare Pages Preview build command: `npm run build`; output directory: `dist`.
+- Preview environment variables are configured to the staging Supabase URL and anon key.
+- Keep `OPENAI_API_KEY`, `TOBY_AI_MODEL`, and `TOBY_CHAT_ALLOWED_ORIGINS` in Supabase staging secrets only. Never commit secrets or paste them into source files.
+
+## Validation still required
+
+The deployment and configuration have been checked, but a real signed-in end-to-end conversation has not yet been verified. Before inviting outside testers, validate:
+
+1. Preview loads and authenticates against the staging project only.
+2. A no-search conversational turn (for example, a greeting) returns a reply without spending a search.
+3. A new deal request calls `search-deals` at most once and respects the user's existing search allowance.
+4. Follow-up questions use the supplied report without another search.
+5. Missing/expired auth, rate limits, malformed input, disallowed origins, and OpenAI errors fail safely.
+6. No production URL, key, database, billing configuration, or live user traffic is touched.
+
+## Automated checks
+
+The `Toby CI` workflow runs lint, type-checking, a production build, and existing PWA, extraction, search-quality, geolocation, Stripe, quota, and isolated PostgreSQL regression checks. It is configured to run on pushes to this prototype branch. Confirm the workflow run is green before treating the branch as test-ready.
 
 ## Not included yet
 
-- Persistent memory or preference storage.
-- Autonomous agents or agent-to-agent delegation.
-- Purchases, billing changes, account mutations, production actions.
-- UI wiring, deployment, or changes to production.
-
-## API design
-
-Request: `{ "message": string, "history"?: Array<{ "role": "user" | "assistant", "content": string }> }`
-
-Response: `{ "reply": string, "searched": boolean, "searchResult"?: object }`
-
-The frontend should display `reply` and only render structured deal cards from `searchResult` using the existing deal result types. Do not trust model-generated deal details as authoritative; the raw search result remains the evidence.
+- Persistent conversational memory or preference storage.
+- Autonomous agent-to-agent delegation or a personal agent workforce.
+- Purchases, subscription changes, or account mutations.
+- Production deployment, merging, or live-user exposure.
