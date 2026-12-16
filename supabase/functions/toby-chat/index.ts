@@ -86,7 +86,7 @@ Deno.serve(async (req: Request) => {
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
   const anonKey = Deno.env.get("SUPABASE_ANON_KEY") || Deno.env.get("SUPABASE_ANON_KEY_LEGACY") || "";
   const openAiKey = Deno.env.get("OPENAI_API_KEY") || "";
-  const model = Deno.env.get("TOBY_AI_MODEL") || "";
+  const model = Deno.env.get("TOBY_AI_MODEL") || "gpt-5.4-mini";
 
   if (!supabaseUrl || !serviceRoleKey || !anonKey || !openAiKey || !model) {
     console.error("Toby chat configuration is incomplete.");
