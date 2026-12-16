@@ -4,7 +4,7 @@ import type { SearchResult } from '@/types';
 import { getSupabaseClient } from '@/utils/supabase';
 import { getSupabaseAnonKey, getSupabaseUrl } from '@/utils/config';
 
-type Props = { result: SearchResult; onSearchResult?: (result: SearchResult) => void };
+type Props = { result?: SearchResult; onSearchResult?: (result: SearchResult) => void };
 type ConversationMessage = { question: string; answer: string };
 
 interface RecognitionResultLike {
@@ -78,7 +78,7 @@ export function DealConversation({ result, onSearchResult }: Props) {
         body: JSON.stringify({
           message: clean,
           history,
-          currentReport: {
+          currentReport: result ? {
             query: result.query,
             summary: result.summary,
             deals: result.deals.slice(0, 12).map(deal => ({
@@ -96,7 +96,7 @@ export function DealConversation({ result, onSearchResult }: Props) {
               sourceName: deal.sourceName,
               sourceUrl: deal.sourceUrl,
             })),
-          },
+          } : null,
         }),
       });
       const data = await response.json().catch(() => ({}));
