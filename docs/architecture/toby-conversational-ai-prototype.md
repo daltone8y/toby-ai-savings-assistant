@@ -35,7 +35,7 @@ The default model is `gpt-5.4-mini`; `TOBY_AI_MODEL` is an optional override. Op
 
 ## Validation still required
 
-The Pages preview deployed successfully for the latest UI commit, and GitHub CI is running for the latest code updates. A separate Cloudflare Worker build check reported a failure on the original prototype commit; it was not deployed. The deployment/configuration checks do not replace a real signed-in end-to-end conversation test. No staging browser requests to `toby-chat` or `search-deals` were observed in the last 24-hour log review. Before inviting outside testers, validate:
+The Pages preview deployed successfully for the latest UI commit. GitHub Actions Toby CI also passed. GitHub's commit status API shows five Vercel deployment contexts failing with the explicit description `Account is blocked.` These are Vercel integration statuses, not Cloudflare Worker build failures; the successful Cloudflare Pages preview is a separate deployment. The Vercel account restriction needs owner-side review if those deployments are still required. The deployment/configuration checks do not replace a real signed-in end-to-end conversation test. No staging browser requests to `toby-chat` or `search-deals` were observed in the last 24-hour log review. Before inviting outside testers, validate:
 
 1. Preview loads and authenticates against the staging project only.
 2. A no-search conversational turn (for example, a greeting) returns a reply without spending a search.
