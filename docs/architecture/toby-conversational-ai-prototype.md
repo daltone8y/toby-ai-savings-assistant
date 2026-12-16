@@ -4,7 +4,7 @@
 
 This prototype lives on `feature/toby-conversational-ai-prototype`. The browser preview is configured to use the separate `Toby Launch Testing` Supabase project (`rycqoqiawdijnfvbcgft`); production remains on its existing Supabase project and has not been changed. Do not merge this branch or deploy to production without explicit approval.
 
-The `toby-chat` Edge Function has been deployed to the staging project only. It is active with JWT verification enabled. The Cloudflare Pages Preview environment has `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` configured for staging. No production Cloudflare variables were changed.
+The `toby-chat` Edge Function has been deployed to the staging project only. It is active at version 2 with JWT verification enabled. The Cloudflare Pages Preview environment has `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` configured for staging. No production Cloudflare variables were changed.
 
 ## Delivered prototype
 
@@ -24,7 +24,9 @@ The default model is `gpt-5.4-mini`; `TOBY_AI_MODEL` is an optional override. Th
 ## Staging configuration
 
 - Supabase project: `Toby Launch Testing` (`rycqoqiawdijnfvbcgft`), region `us-east-1`.
-- Edge Function: `toby-chat`, active version 1, `verify_jwt = true`.
+- Edge Function: `toby-chat`, active version 2, `verify_jwt = true`.
+- Edge Function: `search-deals`, active version 6, `verify_jwt = true`; synchronized from the production v33 implementation after the staging migrations were applied.
+- Staging migrations applied Dec 16: no-expiry free-search allowance and permanent-free-search label.
 - Existing staging functions `search-deals` and `create-checkout-session` remain present.
 - Cloudflare Pages Preview build command: `npm run build`; output directory: `dist`.
 - Preview environment variables are configured to the staging Supabase URL and anon key.
@@ -32,7 +34,7 @@ The default model is `gpt-5.4-mini`; `TOBY_AI_MODEL` is an optional override. Th
 
 ## Validation still required
 
-The deployment and configuration have been checked, but a real signed-in end-to-end conversation has not yet been verified. Before inviting outside testers, validate:
+The Pages preview deployed successfully for the latest UI commit, and GitHub CI is running for the latest code updates. A separate Cloudflare Worker build check reported a failure on the original prototype commit; it was not deployed. The deployment/configuration checks do not replace a real signed-in end-to-end conversation test. Before inviting outside testers, validate:
 
 1. Preview loads and authenticates against the staging project only.
 2. A no-search conversational turn (for example, a greeting) returns a reply without spending a search.
