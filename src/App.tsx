@@ -428,7 +428,6 @@ export default function App() {
           ) : (
             <>
               <ResultsDashboard result={result} zipCode={settings.zipCode} onPaywall={requestPaywall} unlocked={unlocked} pendingTrigger={pendingTrigger} onActionComplete={() => setPendingTrigger(null)} onNewSearch={handleNewSearch} />
-              <DealConversation result={result} onSearchResult={nextResult => { setResult(nextResult); void refreshQuota(); }} />
             </>
           )
         )}
@@ -481,6 +480,10 @@ export default function App() {
             )}
           </div>
           </>
+        )}
+
+        {!isLoading && !error && (
+          <DealConversation result={result ?? undefined} onSearchResult={nextResult => { setResult(nextResult); void refreshQuota(); }} />
         )}
       </main>
 
