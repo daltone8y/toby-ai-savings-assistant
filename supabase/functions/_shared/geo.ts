@@ -93,7 +93,7 @@ const ADDRESS_RE = new RegExp(
 );
 
 const CITY_STATE_RE =
-  /([A-Za-z][A-Za-z .'\-]{1,28}),\s*([A-Za-z]{2})\s+(\d{5})(?:-\d{4})?\b/;
+  /([A-Za-z][A-Za-z .'-]{1,28}),\s*([A-Za-z]{2})\s+(\d{5})(?:-\d{4})?\b/;
 
 /**
  * Pull a US address out of free text (Tavily snippets). Returns null when the
