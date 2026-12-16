@@ -14,7 +14,7 @@ Add a server-side conversational endpoint that:
 - gives the model the result so it can explain findings conversationally;
 - limits each turn to one deal-search call and does not expose the model API key to the browser.
 
-The first prototype uses the Responses API directly rather than adding an SDK dependency. The endpoint expects server-side `OPENAI_API_KEY` and `TOBY_AI_MODEL` secrets, plus the staging project's Supabase environment. The model is configurable rather than hard-coded. For initial cost-conscious testing, use `gpt-5.4-mini` (supports the Responses API and function calling); review current model pricing before increasing usage.
+The first prototype uses the Responses API directly rather than adding an SDK dependency. The endpoint expects server-side `OPENAI_API_KEY` plus the staging project's Supabase environment. It defaults to `gpt-5.4-mini`; `TOBY_AI_MODEL` is an optional override. The model is configurable rather than hard-coded. For initial cost-conscious testing, use `gpt-5.4-mini` (supports the Responses API and function calling); review current model pricing before increasing usage.
 
 ## Files
 
