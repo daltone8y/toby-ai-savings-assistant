@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { clientIp, consumeRateLimit, type RpcCapable } from "../_shared/rateLimit.ts";
 
 type ChatMessage = { role: "user" | "assistant"; content: string };
 
@@ -103,6 +104,13 @@ Deno.serve(async (req: Request) => {
     const { data: userData, error: authError } = await authClient.auth.getUser(token);
     if (authError || !userData.user) {
       return json({ error: "Your session expired. Please sign in again.", code: "unauthenticated" }, 401, cors);
+    }
+
+    const limiter = authClient as unknown as RpcCapable;
+    const ipAllowed = await consumeRateLimit(limiter, `toby-chat:ip:${clientIp(req)}`, 30, 5 * 60);
+    const userAllowed = await consumeRateLimit(limiter, `toby-chat:user:${userData.user.id}`, 60, 5 * 60);
+    if (!ipAllowed || !userAllowed) {
+      return json({ error: "Toby needs a short breather. Please wait a few minutes and try again.", code: "rate_limited" }, 429, cors);
     }
 
     const history = cleanHistory(body?.history);
