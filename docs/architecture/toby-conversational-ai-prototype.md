@@ -17,9 +17,10 @@ The first milestone now includes:
 - One function tool, `search_toby_deals`, which delegates to the existing `search-deals` Edge Function using the user's bearer JWT and staging anon key.
 - A one-search-per-turn limit; the existing search function remains authoritative for search quota and deal validation.
 - UI wiring in `src/components/DealConversation.tsx` and `src/App.tsx` for conversational replies and refreshed search results.
+- The conversation panel is available from the welcome screen, so users can greet Toby or ask general questions before running a deal search.
 - Rate limiting using the shared `../_shared/rateLimit.ts` helper.
 
-The default model is `gpt-5.4-mini`; `TOBY_AI_MODEL` is an optional override. The endpoint requires the staging project's server-side Supabase settings plus `OPENAI_API_KEY`. `TOBY_CHAT_ALLOWED_ORIGINS` must include the active Cloudflare Preview origin(s).
+The default model is `gpt-5.4-mini`; `TOBY_AI_MODEL` is an optional override. The endpoint requires the staging project's server-side Supabase settings plus `OPENAI_API_KEY` stored in the staging Supabase Edge Function secrets. A GitHub Actions secret is not automatically passed into Supabase Edge Functions. The function allows HTTPS preview hosts under this project's `*.toby-ai-savings-assistant.pages.dev` domain.
 
 ## Staging configuration
 
@@ -34,7 +35,7 @@ The default model is `gpt-5.4-mini`; `TOBY_AI_MODEL` is an optional override. Th
 
 ## Validation still required
 
-The Pages preview deployed successfully for the latest UI commit, and GitHub CI is running for the latest code updates. A separate Cloudflare Worker build check reported a failure on the original prototype commit; it was not deployed. The deployment/configuration checks do not replace a real signed-in end-to-end conversation test. Before inviting outside testers, validate:
+The Pages preview deployed successfully for the latest UI commit, and GitHub CI is running for the latest code updates. A separate Cloudflare Worker build check reported a failure on the original prototype commit; it was not deployed. The deployment/configuration checks do not replace a real signed-in end-to-end conversation test. No staging browser requests to `toby-chat` or `search-deals` were observed in the last 24-hour log review. Before inviting outside testers, validate:
 
 1. Preview loads and authenticates against the staging project only.
 2. A no-search conversational turn (for example, a greeting) returns a reply without spending a search.
