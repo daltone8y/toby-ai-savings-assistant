@@ -15,13 +15,16 @@ function corsHeaders(req: Request): Record<string, string> {
     .split(",").map((value) => value.trim().replace(/\/+$/, "")).filter(Boolean);
   const local = ["http://localhost:5173", "http://localhost:4173", "http://127.0.0.1:5173"];
   const allowed = new Set([...configured, ...local]);
+  // Permit this project's HTTPS Cloudflare Pages preview hosts, including new deployment-specific URLs.
+  // The production apex host and custom production domain do not match this pattern.
+  const isProjectPreview = !!origin && /^https:\/\/[a-z0-9-]+\.toby-ai-savings-assistant\.pages\.dev$/i.test(origin);
   const headers: Record<string, string> = {
     "Access-Control-Allow-Methods": "POST, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Authorization, Apikey, X-Client-Info",
     "Access-Control-Max-Age": "86400",
     "Vary": "Origin",
   };
-  if (origin && allowed.has(origin)) headers["Access-Control-Allow-Origin"] = origin;
+  if (origin && (allowed.has(origin) || isProjectPreview)) headers["Access-Control-Allow-Origin"] = origin;
   return headers;
 }
 
