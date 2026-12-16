@@ -14,7 +14,7 @@ Add a server-side conversational endpoint that:
 - gives the model the result so it can explain findings conversationally;
 - limits each turn to one deal-search call and does not expose the model API key to the browser.
 
-The first prototype uses the Responses API directly rather than adding an SDK dependency. The endpoint expects server-side `OPENAI_API_KEY` and `TOBY_AI_MODEL` secrets, plus the staging project's Supabase environment. The model is configurable rather than hard-coded.
+The first prototype uses the Responses API directly rather than adding an SDK dependency. The endpoint expects server-side `OPENAI_API_KEY` and `TOBY_AI_MODEL` secrets, plus the staging project's Supabase environment. The model is configurable rather than hard-coded. For initial cost-conscious testing, use `gpt-5.4-mini` (supports the Responses API and function calling); review current model pricing before increasing usage.
 
 ## Files
 
@@ -24,11 +24,11 @@ The first prototype uses the Responses API directly rather than adding an SDK de
 ## Staging-only setup still required
 
 1. Restore the existing `Toby Launch Testing` Supabase project if it is to be used; it was paused at the time this prototype was started.
-2. Configure `OPENAI_API_KEY`, `TOBY_AI_MODEL`, and `TOBY_CHAT_ALLOWED_ORIGINS` only in that staging project.
+2. Configure `OPENAI_API_KEY`, `TOBY_AI_MODEL=gpt-5.4-mini`, and `TOBY_CHAT_ALLOWED_ORIGINS` only in that staging project. Do not paste the API key into chat or commit it to Git.
 3. Confirm the staging project's URL and publishable/anon key.
 4. Deploy this function only to staging after review and explicit approval.
-5. Wire the chat UI to `toby-chat` on a separate preview build.
-6. Test authentication, tool invocation, quota enforcement, prompt injection resistance, malformed inputs, and no-search conversational turns.
+5. Wire the chat UI to `toby-chat` on a separate preview build configured entirely with the staging Supabase URL and anon key. Do not point a preview at production.
+6. Test authentication, tool invocation, quota enforcement, prompt injection resistance, malformed inputs, and no-search conversational turns. Keep deployment disabled until explicit approval; no deployment is part of this prototype work.
 
 ## Not included yet
 
