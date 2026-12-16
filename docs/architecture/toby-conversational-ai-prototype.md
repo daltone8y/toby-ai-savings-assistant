@@ -20,7 +20,7 @@ The first milestone now includes:
 - The conversation panel is available from the welcome screen, so users can greet Toby or ask general questions before running a deal search.
 - Rate limiting using the shared `../_shared/rateLimit.ts` helper.
 
-The default model is `gpt-5.4-mini`; `TOBY_AI_MODEL` is an optional override. The endpoint requires the staging project's server-side Supabase settings plus `OPENAI_API_KEY` stored in the staging Supabase Edge Function secrets. A GitHub Actions secret is not automatically passed into Supabase Edge Functions. The function allows HTTPS preview hosts under this project's `*.toby-ai-savings-assistant.pages.dev` domain.
+The default model is `gpt-5.4-mini`; `TOBY_AI_MODEL` is an optional override. OpenAI API requests are billed separately from a ChatGPT subscription and may incur usage charges. No staging API requests have been made; do not enable live user traffic until the owner has confirmed an acceptable API spending limit. The endpoint requires the staging project's server-side Supabase settings plus `OPENAI_API_KEY` stored in the staging Supabase Edge Function secrets. A GitHub Actions secret is not automatically passed into Supabase Edge Functions. The function allows HTTPS preview hosts under this project's `*.toby-ai-savings-assistant.pages.dev` domain.
 
 ## Staging configuration
 
