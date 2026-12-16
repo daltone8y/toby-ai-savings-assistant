@@ -162,9 +162,9 @@ export function DealConversation({ result, onSearchResult }: Props) {
     <section className="max-w-3xl mx-auto mt-6 rounded-2xl border border-emerald-500/20 bg-slate-900/80 p-4 sm:p-5" aria-label="Ask Toby about these deals">
       <div className="flex items-center gap-2 mb-2">
         <MessageCircle className="w-5 h-5 text-emerald-300" />
-        <h2 className="text-base font-bold text-white">Talk with Toby AI</h2>
+        <h2 className="text-base font-bold text-white">Talk to Toby</h2>
       </div>
-      <p className="text-sm text-slate-400 mb-4">Ask naturally about these offers, their restrictions, or request a fresh deal search. Toby will explain what the sources actually say.</p>
+      <p className="text-sm text-slate-400 mb-4">Ask Toby a question, tell him what you're shopping for, or ask him to dig up deals. He'll explain what the sources actually say.</p>
       <div className="flex flex-wrap gap-2 mb-4">
         {['Which deal looks best?', 'Compare these offers', 'What should I watch out for?'].map(prompt => (
           <button key={prompt} type="button" disabled={thinking} onClick={() => void ask(prompt)} className="rounded-full border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:border-emerald-400 hover:text-white disabled:opacity-40">{prompt}</button>
