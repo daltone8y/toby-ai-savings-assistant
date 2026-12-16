@@ -156,7 +156,7 @@ Deno.serve(async (req: Request) => {
     const first = await fetch("https://api.openai.com/v1/responses", {
       method: "POST",
       headers: { "Authorization": `Bearer ${openAiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model, instructions, input, tools: TOOLS, tool_choice: "auto", parallel_tool_calls: false, store: false }),
+      body: JSON.stringify({ model, instructions, input, tools: TOOLS, tool_choice: "auto", parallel_tool_calls: false, max_output_tokens: 700, store: false }),
     });
     if (!first.ok) {
       console.error("OpenAI Responses API error:", first.status, (await first.text()).slice(0, 500));
@@ -206,6 +206,7 @@ Deno.serve(async (req: Request) => {
         ],
         tools: TOOLS,
         tool_choice: "none",
+        max_output_tokens: 700,
         store: false,
       }),
     });
