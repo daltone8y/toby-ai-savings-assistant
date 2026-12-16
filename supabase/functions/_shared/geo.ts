@@ -88,7 +88,7 @@ const STREET_SUFFIX =
 
 const ADDRESS_RE = new RegExp(
   `(\\d{1,6}\\s+[A-Za-z0-9][A-Za-z0-9.'\\- ]{1,40}?\\b(?:${STREET_SUFFIX})\\.?)` +
-    "[,\\s]+([A-Za-z][A-Za-z .'\\-]{1,28}?),\\s*([A-Za-z]{2})\\b(?:\\s*(\\d{5})(?:-\\d{4})?)?",
+    "[,\\s]+([A-Za-z][A-Za-z .'-]{1,28}?),\\s*([A-Za-z]{2})\\b(?:\\s*(\\d{5})(?:-\\d{4})?)?",
   "i",
 );
 
