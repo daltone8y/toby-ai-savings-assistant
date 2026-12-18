@@ -4,7 +4,7 @@ import { jsonResponse, resolveCors } from "../_shared/cors.ts";
 import { sealJson, getUnlockSecret, type SecretStore } from "../_shared/crypto.ts";
 import { clientIp, consumeRateLimit } from "../_shared/rateLimit.ts";
 import { extractExpirationDate, extractSavings } from "../_shared/extraction.ts";
-import { isRelevantSearchResult, deduplicateBySourceUrl } from "../_shared/searchQuality.ts";
+import { isRelevantSearchResult, deduplicateBySourceUrl, isConversationalGreeting } from "../_shared/searchQuality.ts";
 import {
   canShowExactDistance,
   describeUserArea,
@@ -137,11 +137,6 @@ const PILLAR_CONFIG = [
 // Utility helpers
 // ---------------------------------------------------------------------------
 
-/** Recognize short conversational voice commands before deal search. */
-export function isConversationalGreeting(value: string): boolean {
-  const normalized = value.toLowerCase().replace(/[’]/g, "'").replace(/[.,!?;:]+/g, " ").replace(/\s+/g, " ").trim();
-  return /^(?:(?:hey|hi|hello|yo|howdy|good morning|good afternoon|good evening|good night|what's up|what is up|how are you|thanks|thank you)(?:\s+(?:there|toby|buddy))?|(?:hey|hi|hello|yo)\s+toby)$/.test(normalized);
-}
 function extractHostname(url: string): string {
   try {
     return new URL(url).hostname.replace(/^www\./, "");
