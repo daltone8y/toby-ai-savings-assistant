@@ -1003,8 +1003,8 @@ Deno.serve(async (req: Request) => {
     if (!query || !query.trim()) {
       return jsonResponse({ error: "Please enter what you're shopping for." }, 400, cors);
     }
-    if (query.length > 200) {
-      return jsonResponse({ error: "That search is too long. Please shorten it." }, 400, cors);
+    if (query.length > 600) {
+      return jsonResponse({ error: "That saved-interest search is too large. Please remove a few interests and try again." }, 400, cors);
     }
 
     const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
@@ -1023,7 +1023,7 @@ Deno.serve(async (req: Request) => {
       );
     }
     // Owner status comes only from the email on the JWT validated above.
-    const isOwner = user.email?.trim().toLowerCase() === "daltone8y@gmail.com";    const term = query.trim();
+    const isOwner = false;    const term = query.trim();
 
     // Greetings are handled as conversation, not shopping searches. This path
     // does not reserve a quota slot or call Tavily.
