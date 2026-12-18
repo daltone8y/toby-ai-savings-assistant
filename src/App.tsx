@@ -309,7 +309,7 @@ export default function App() {
           <div className="flex items-center gap-2.5">
             <TobyMascot size={36} className="flex-shrink-0" />
             <span className="text-lg font-bold text-white">Toby</span>
-            <span className="hidden sm:inline text-xs text-slate-400 ml-1">AI Savings Search Engine</span>
+            <span className="hidden sm:inline text-xs text-slate-400 ml-1">Digs Deals for You</span>
             {unlocked && (
               <span className="hidden sm:inline-flex items-center gap-1 text-[11px] font-medium text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 rounded-full px-2 py-0.5 ml-1">
                 <BadgeCheck className="w-3 h-3" />
@@ -440,11 +440,11 @@ export default function App() {
           <div className="flex flex-col items-center text-center pt-8 sm:pt-12 animate-fade-in">
             <TobyMascot size={180} className="mb-6" />
             <h1 className="text-3xl sm:text-4xl font-bold text-white mb-3 max-w-2xl">
-              Your AI Savings Search Engine
+              Stop overpaying. Let Toby dig up deals on anything.
             </h1>
             <p className="text-slate-400 text-base sm:text-lg max-w-xl mb-8 leading-relaxed">
-              Search for anything you're shopping for. Toby digs through coupons, local deals,
-              rebates, and savings strategies to find you the best price.
+              Tell Toby what you're shopping for. He digs through coupons, local deals, rebates,
+              and savings strategies to help you find a better price.
             </p>
 
             {/* Pillar cards */}
