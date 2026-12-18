@@ -1,4 +1,4 @@
-import { Check, QrCode, Search, Share2, MessageCircle } from 'lucide-react';
+import { Check, QrCode, Search, Share2, BadgePercent } from 'lucide-react';
 import { TobyLoginMascot } from '@/components/TobyLoginMascot';
 
 // Plan details mirror PaywallModal.tsx and the Terms of Service:
@@ -7,7 +7,7 @@ const BENEFITS = [
   { icon: Search, title: 'Search deals by what you shop for', text: 'Pick categories like groceries, restaurants, gas, travel and pets, and Toby digs through coupons, local deals and rebates for you.' },
   { icon: QrCode, title: 'Scan a QR code at the register', text: 'Open a deal on your phone and scan it at checkout. No printing, no screenshots.' },
   { icon: Share2, title: 'Share finds with Toby Friends', text: 'Send a great deal to friends and family so everyone stops overpaying.' },
-  { icon: MessageCircle, title: 'Ask Toby follow-up questions', text: 'Compare offers and check restrictions before you buy, based on the deal details Toby found.' },
+  { icon: BadgePercent, title: 'Go beyond coupon codes', text: 'Find rebates, cash-back offers, rewards and other ways to save on purchases.' },
 ];
 
 const scrollToSignup = () => {
@@ -18,12 +18,19 @@ interface HeroProps { onCreateAccount: () => void; }
 
 export function LandingHero({ onCreateAccount }: HeroProps) {
   return (
-    <div className="text-center lg:text-left">
-      <TobyLoginMascot size={128} className="mx-auto lg:mx-0 mb-4 rounded-3xl" />
-      <p className="text-xs font-semibold uppercase tracking-widest text-emerald-400">Your AI savings search engine</p>
-      <h1 className="mt-2 text-3xl sm:text-4xl lg:text-5xl font-bold leading-tight">Find coupons, local deals &amp; rebates near you in seconds</h1>
-      <p className="mt-4 text-base sm:text-lg text-slate-300">Stop overpaying. Tell Toby what you&rsquo;re shopping for and he&rsquo;ll dig up the best coupons, deals and rebates from stores and restaurants near you.</p>
-      <ul className="mt-5 space-y-2 text-left max-w-md mx-auto lg:mx-0">
+    <div className="relative text-center lg:text-left">
+      <div className="pointer-events-none absolute -inset-8 -z-10 rounded-[2.5rem] bg-emerald-400/[0.06] blur-3xl" aria-hidden="true" />
+      <div className="flex flex-col items-center gap-6 sm:gap-7 lg:flex-row lg:items-start lg:gap-8">
+        <div className="relative shrink-0 rounded-[2rem] border border-emerald-400/20 bg-gradient-to-br from-emerald-400/10 via-slate-900 to-slate-950 p-2 shadow-[0_24px_70px_rgba(16,185,129,0.12)]">
+          <TobyLoginMascot size={184} className="rounded-[1.5rem]" />
+        </div>
+        <div className="max-w-xl">
+          <p className="text-xs font-bold uppercase tracking-[0.22em] text-emerald-400">Your savings sidekick</p>
+          <h1 className="mt-3 text-3xl sm:text-4xl lg:text-[2.8rem] font-extrabold leading-[1.08] tracking-tight">Stop overpaying. Let Toby dig up deals on anything.</h1>
+          <p className="mt-4 text-base sm:text-lg text-slate-300 leading-relaxed">Tell Toby what you&rsquo;re shopping for. He digs through coupons, local deals, rebates and rewards to help you find a better price before you buy.</p>
+        </div>
+      </div>
+      <ul className="mt-6 space-y-2 text-left max-w-md mx-auto lg:mx-0">
         {BENEFITS.slice(0, 3).map(({ title }) => (
           <li key={title} className="flex items-start gap-2.5 text-sm text-slate-200">
             <span className="mt-0.5 flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full bg-emerald-500/20"><Check className="h-3 w-3 text-emerald-400" /></span>{title}
@@ -37,7 +44,7 @@ export function LandingHero({ onCreateAccount }: HeroProps) {
       >
         Create free account
       </button>
-      <p className="mt-2 text-xs text-slate-400">10 free searches &middot; no expiration &middot; no card required</p>
+      <p className="mt-2 text-xs text-slate-400">10 free searches per account &middot; no expiration &middot; no card required</p>
     </div>
   );
 }
@@ -66,7 +73,7 @@ export function LandingDetails() {
             <h3 className="font-semibold text-white">Free access</h3>
             <p className="mt-2 text-3xl font-bold text-emerald-400">$0</p>
             <ul className="mt-3 space-y-1.5 text-sm text-slate-300">
-              <li>10 free searches</li><li>No expiration</li><li>No card required</li>
+              <li>10 free searches per account</li><li>No expiration</li><li>No card required</li>
             </ul>
             <button type="button" onClick={scrollToSignup} className="mt-4 w-full rounded-lg bg-emerald-500 hover:bg-emerald-400 py-2.5 font-bold text-slate-950 transition-colors">Start free</button>
           </div>
