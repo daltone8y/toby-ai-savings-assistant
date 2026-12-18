@@ -483,7 +483,7 @@ export default function App() {
         )}
 
         {!isLoading && !error && (
-          <DealConversation result={result ?? undefined} onSearchResult={nextResult => { setResult(nextResult); void refreshQuota(); }} />
+          <DealConversation result={result ?? undefined} enabled={import.meta.env.VITE_TOBY_CHAT_ENABLED === 'true'} onSearchResult={nextResult => { setResult(nextResult); void refreshQuota(); }} />
         )}
       </main>
 
