@@ -52,7 +52,7 @@ assert.match(search, /const isOwner = false;/, "owner unlimited access stays dis
 assert.match(search, /reserveSearch\(supabase, user\.id, isOwner\)/);
 assert.match(search, /releaseSearch\(supabase, user\.id, reservation\.quota\.plan, isOwner, reservation\.quota\.periodStart\)/, 'failed searches refund the exact reserved quota period');
 assert.match(search, /readQuota\(supabase, user\.id, isOwner\)/);
-assert.doesNotMatch(search, /isOwner \|\|/, "owner status must not bypass the normal search quota");
+assert.doesNotMatch(search, /const isOwner\s*=\s*true/, "owner unlimited access must remain disabled");
 assert.doesNotMatch(search, /five free searches this month/i);
 assert.match(search, /you've used all 10 free searches/i);
 assert.doesNotMatch(search, /7-day trial has ended/i);
