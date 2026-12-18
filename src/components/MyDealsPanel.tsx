@@ -80,7 +80,9 @@ export function MyDealsPanel({ onSearch }: Props) {
   }
 
   const location = [preferences?.city, preferences?.state].filter(Boolean).join(', ');
-  const query = `Find the best current deals, discounts, coupons, and savings in these categories: ${interests.join(', ')}.${location ? ` Prioritize offers relevant to ${location}` : ''}. Include only offers with source links and clearly note when availability is unverified.`;
+  // Keep the request compact; the search function already knows the member's saved location.
+  // The backend interprets the comma-separated interests as alternatives for relevance matching.
+  const query = interests.join(', ');
 
   return (
     <section className="w-full max-w-4xl mx-auto mb-8 rounded-2xl border border-emerald-500/20 bg-slate-900/80 p-5 text-left">
