@@ -33,16 +33,21 @@ export function isRelevantSearchResult(
   const content = result.content || "";
   const combined = `${title} ${content}`;
   const ignored = INTENT_WORDS;
-  const queryWords = [...new Set(words(term).filter((word) => word.length > 2 && !ignored.has(word)))];
-  const fallbackWords = [...new Set(words(term).filter((word) => word.length > 2))];
-  const requiredWords = queryWords.length > 0 ? queryWords : fallbackWords;
   const available = new Set(words(combined));
-
-  if (requiredWords.length > 0) {
+  // My Deals sends a compact comma-separated list. A result only needs to
+  // match one saved interest, rather than two words from the entire list.
+  const interestTerms = term.split(",").map((part) => part.trim()).filter(Boolean);
+  const candidates = interestTerms.length > 1 ? interestTerms : [term];
+  const matchesCandidate = candidates.some((candidate) => {
+    const queryWords = [...new Set(words(candidate).filter((word) => word.length > 2 && !ignored.has(word)))];
+    const fallbackWords = [...new Set(words(candidate).filter((word) => word.length > 2))];
+    const requiredWords = queryWords.length > 0 ? queryWords : fallbackWords;
+    if (requiredWords.length === 0) return true;
     const matched = requiredWords.filter((word) => available.has(word)).length;
     const minimum = requiredWords.length === 1 ? 1 : Math.min(2, requiredWords.length);
-    if (matched < minimum) return false;
-  }
+    return matched >= minimum;
+  });
+  if (!matchesCandidate) return false;
 
   const junkPatterns = [
     /404|not found|page not found|access denied|suspended domain/i,
