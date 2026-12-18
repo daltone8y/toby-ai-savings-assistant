@@ -21,6 +21,25 @@ const unrelated = {
 };
 assert(!isRelevantSearchResult(unrelated, "pizza deals near me", "B"), "Unrelated retailer result must be rejected");
 
+const savedInterestMatch = {
+  title: "AutoZone weekly automotive deals",
+  url: "https://www.autozone.com/deals",
+  content: "Find current automotive discounts, auto parts specials and savings offers for drivers.",
+};
+assert(
+  isRelevantSearchResult(savedInterestMatch, "Automotive, Home Improvement, Electronics, Travel", "A"),
+  "A My Deals result matching one saved interest should pass even when other interests do not match",
+);
+const savedInterestMiss = {
+  title: "Garden furniture clearance",
+  url: "https://example.com/garden",
+  content: "Outdoor garden furniture and patio decor clearance discounts and special offers.",
+};
+assert(
+  !isRelevantSearchResult(savedInterestMiss, "Automotive, Electronics, Travel", "A"),
+  "A My Deals result matching none of the saved interests must be rejected",
+);
+
 const wrongProduct = {
   title: "Dog treats and pet accessories",
   url: "https://example.com/pets",
