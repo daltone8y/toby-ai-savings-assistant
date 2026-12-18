@@ -48,8 +48,4 @@ assert(isConversationalGreeting("what's up Toby"), "A casual Toby greeting must 
 assert(isConversationalGreeting("Hey, Toby!"), "A direct greeting must not trigger deal search");
 assert(!isConversationalGreeting("find pizza deals near me"), "A shopping request must not be treated as a greeting");
 
-assert(isConversationalGreeting("what's up Toby"), "A casual Toby greeting must not trigger deal search");
-assert(isConversationalGreeting("Hey, Toby!"), "A direct greeting must not trigger deal search");
-assert(!isConversationalGreeting("find pizza deals near me"), "A shopping request must not be treated as a greeting");
-
 console.log("Search quality checks passed.");
