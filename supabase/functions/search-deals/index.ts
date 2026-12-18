@@ -138,7 +138,7 @@ const PILLAR_CONFIG = [
 // ---------------------------------------------------------------------------
 
 /** Recognize short conversational voice commands before deal search. */
-function isConversationalGreeting(value: string): boolean {
+export function isConversationalGreeting(value: string): boolean {
   const normalized = value.toLowerCase().replace(/[’]/g, "'").replace(/[.,!?;:]+/g, " ").replace(/\s+/g, " ").trim();
   return /^(?:(?:hey|hi|hello|yo|howdy|good morning|good afternoon|good evening|good night|what's up|what is up|how are you|thanks|thank you)(?:\s+(?:there|toby|buddy))?|(?:hey|hi|hello|yo)\s+toby)$/.test(normalized);
 }
