@@ -242,7 +242,7 @@ export function TobyAccessGate({ children }: Props) {
       <form id="toby-auth" onSubmit={submitAuth} className="w-full max-w-md justify-self-center rounded-2xl border border-slate-700 bg-slate-900 p-6 space-y-4">
         <div className="text-center"><h2 className="text-2xl font-bold">Welcome to Toby</h2>
           <p className="text-slate-400 mt-2">Sign in or create your free account to start finding savings.</p>
-          {mode === 'signup' && <p className="text-sm text-emerald-200 mt-3">Start with 10 free searches. No expiration. No card required. No automatic charge — upgrade only if you choose.</p>}
+          {mode === 'signup' && <p className="text-sm text-emerald-200 mt-3">Start with 10 free searches per account. No expiration. No card required. No automatic charge — upgrade only if you choose.</p>}
         </div>
         {mode !== 'forgot' && <div className="grid grid-cols-2 gap-2">
           <button type="button" onClick={() => {setMode('signup');setError('');setMessage('');}} className={mode === 'signup' ? 'rounded-lg bg-emerald-500 text-slate-950 py-2 font-semibold' : 'rounded-lg bg-slate-800 py-2 text-slate-300'}>Create account</button>
