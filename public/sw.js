@@ -1,4 +1,4 @@
-const CACHE_NAME = 'toby-static-v1';
+const CACHE_NAME = 'toby-static-v2';
 const OFFLINE_URL = '/offline.html';
 const API_PREFIXES = [
   '/config.js',
@@ -53,10 +53,16 @@ self.addEventListener('fetch', (event) => {
   }
 
   const isHashedAsset = url.pathname.startsWith('/assets/');
-  const isBrandAsset = url.pathname === '/toby-mascot.webp'
-    || url.pathname === '/toby-icon-512.webp'
-    || url.pathname === '/apple-touch-icon.png'
-    || url.pathname === '/favicon.ico';
+  const isBrandAsset = [
+    '/toby-mascot.webp',
+    '/toby-login.webp',
+    '/toby-icon.webp',
+    '/toby-icon-512.webp',
+    '/toby-icon-192.png',
+    '/toby-icon-512.png',
+    '/apple-touch-icon.png',
+    '/favicon.ico',
+  ].includes(url.pathname);
 
   if (!isHashedAsset && !isBrandAsset) return;
 
