@@ -4,7 +4,7 @@ import type { SearchResult } from '@/types';
 import { getSupabaseClient } from '@/utils/supabase';
 import { getSupabaseAnonKey, getSupabaseUrl } from '@/utils/config';
 
-type Props = { result?: SearchResult; onSearchResult?: (result: SearchResult) => void };
+type Props = { result?: SearchResult; onSearchResult?: (result: SearchResult) => void; enabled?: boolean };
 type ConversationMessage = { question: string; answer: string };
 
 interface RecognitionResultLike {
@@ -24,7 +24,7 @@ type SpeechWindow = Window & {
   webkitSpeechRecognition?: new () => RecognitionLike;
 };
 
-export function DealConversation({ result, onSearchResult }: Props) {
+export function DealConversation({ result, onSearchResult, enabled = false }: Props) {
   const [question, setQuestion] = useState('');
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
   const [listening, setListening] = useState(false);
@@ -49,7 +49,7 @@ export function DealConversation({ result, onSearchResult }: Props) {
 
   const ask = async (value = question, readAloud = false) => {
     const clean = value.trim();
-    if (!clean || thinking) return;
+    if (!enabled || !clean || thinking) return;
     setThinking(true);
     setVoiceMessage('');
     setQuestion('');
@@ -116,6 +116,7 @@ export function DealConversation({ result, onSearchResult }: Props) {
   };
 
   const startVoice = () => {
+    if (!enabled) return;
     const speechWindow = window as SpeechWindow;
     const Recognition = speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition;
     if (!Recognition) {
@@ -165,9 +166,10 @@ export function DealConversation({ result, onSearchResult }: Props) {
         <h2 className="text-base font-bold text-white">Talk to Toby</h2>
       </div>
       <p className="text-sm text-slate-400 mb-4">Ask Toby a question, tell him what you're shopping for, or ask him to dig up deals. He'll explain what the sources actually say.</p>
+      {!enabled && <p role="status" className="mb-4 rounded-xl border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-xs text-amber-200">Toby's conversational AI is getting its final setup. You can still search for deals above.</p>}
       <div className="flex flex-wrap gap-2 mb-4">
         {(result ? ['Which deal looks best?', 'Compare these offers', 'What should I watch out for?'] : ['What can you help me find?', 'Find me pizza deals', 'How do you work?']).map(prompt => (
-          <button key={prompt} type="button" disabled={thinking} onClick={() => void ask(prompt)} className="rounded-full border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:border-emerald-400 hover:text-white disabled:opacity-40">{prompt}</button>
+          <button key={prompt} type="button" disabled={thinking || !enabled} onClick={() => void ask(prompt)} className="rounded-full border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:border-emerald-400 hover:text-white disabled:opacity-40">{prompt}</button>
         ))}
       </div>
       {messages.length > 0 && (
@@ -185,9 +187,9 @@ export function DealConversation({ result, onSearchResult }: Props) {
       )}
       {thinking && <p role="status" aria-live="polite" className="mb-3 text-xs text-emerald-300">Toby is thinking…</p>}
       <form onSubmit={event => { event.preventDefault(); void ask(); }} className="flex items-center gap-2">
-        <input value={question} onChange={event => setQuestion(event.target.value)} disabled={thinking} placeholder="Ask Toby anything about saving…" aria-label="Ask Toby a question" className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-3 text-sm text-white placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none disabled:opacity-50" />
-        <button type="button" onClick={() => listening ? recognitionRef.current?.stop() : startVoice()} disabled={thinking} aria-label={listening ? "Stop listening" : "Ask by voice"} title={listening ? "Stop listening" : "Ask by voice"} className={`rounded-xl p-3 ${listening ? "bg-red-500 text-white" : "bg-slate-800 text-emerald-300"}`}>{listening ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}</button>
-        <button type="submit" disabled={!question.trim() || thinking} aria-label="Send question" className="rounded-xl bg-emerald-500 p-3 text-slate-950 disabled:opacity-40"><Send className="w-5 h-5" /></button>
+        <input value={question} onChange={event => setQuestion(event.target.value)} disabled={thinking || !enabled} placeholder={enabled ? "Ask Toby anything about saving…" : "Chat coming soon…"} aria-label="Ask Toby a question" className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-3 text-sm text-white placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none disabled:opacity-50" />
+        <button type="button" onClick={() => listening ? recognitionRef.current?.stop() : startVoice()} disabled={thinking || !enabled} aria-label={listening ? "Stop listening" : "Ask by voice"} title={listening ? "Stop listening" : "Ask by voice"} className={`rounded-xl p-3 ${listening ? "bg-red-500 text-white" : "bg-slate-800 text-emerald-300"}`}>{listening ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}</button>
+        <button type="submit" disabled={!enabled || !question.trim() || thinking} aria-label="Send question" className="rounded-xl bg-emerald-500 p-3 text-slate-950 disabled:opacity-40"><Send className="w-5 h-5" /></button>
       </form>
       {(listening || voiceMessage) && <p role="status" aria-live="polite" className="mt-2 text-xs text-emerald-300">{listening ? "Toby is listening… Tap the microphone again when you are finished." : voiceMessage}</p>}
     </section>
