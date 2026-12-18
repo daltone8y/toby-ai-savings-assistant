@@ -1,4 +1,4 @@
-import { Check, QrCode, Search, Share2, BadgePercent } from 'lucide-react';
+import { Check, QrCode, Search, Share2, Percent } from 'lucide-react';
 import { TobyLoginMascot } from '@/components/TobyLoginMascot';
 
 // Plan details mirror PaywallModal.tsx and the Terms of Service:
@@ -7,7 +7,7 @@ const BENEFITS = [
   { icon: Search, title: 'Search deals by what you shop for', text: 'Pick categories like groceries, restaurants, gas, travel and pets, and Toby digs through coupons, local deals and rebates for you.' },
   { icon: QrCode, title: 'Scan a QR code at the register', text: 'Open a deal on your phone and scan it at checkout. No printing, no screenshots.' },
   { icon: Share2, title: 'Share finds with Toby Friends', text: 'Send a great deal to friends and family so everyone stops overpaying.' },
-  { icon: BadgePercent, title: 'Go beyond coupon codes', text: 'Find rebates, cash-back offers, rewards and other ways to save on purchases.' },
+  { icon: Percent, title: 'Go beyond coupon codes', text: 'Find rebates, cash-back offers, rewards and other ways to save on purchases.' },
 ];
 
 const scrollToSignup = () => {
