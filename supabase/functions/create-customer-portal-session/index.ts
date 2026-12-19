@@ -1,8 +1,8 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 const PRODUCTION_ORIGINS = [
   "https://toby-ai-savings-assistant.pages.dev",
-  "https://tobydiggsdeals.com",
-  "https://www.tobydiggsdeals.com",
+  "https://tobydigsdeals.com",
+  "https://www.tobydigsdeals.com",
 ];
 function resolveCors(req: Request): Record<string, string> {
   const configured = (Deno.env.get("ALLOWED_ORIGINS") || "").split(",").map((v) => v.trim().replace(/\/+$/, "")).filter(Boolean);
