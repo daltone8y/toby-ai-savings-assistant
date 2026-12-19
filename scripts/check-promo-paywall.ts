@@ -135,8 +135,13 @@ assert.ok(stepsSource.slice(bogoBranch, loyaltyBranch).includes('if (hasPromoCod
 
 // Stripe setup must not reuse a price checkout will reject for missing metadata.
 assert.ok(stripeSetupSource.includes('price?.metadata?.[MARKER] === "1"'), 'reused Stripe prices must carry Toby metadata');
-assert.ok(corsSource.includes('"https://tobydiggsdeals.com"'), 'the Toby custom domain must be allowed by Edge Function CORS');
-assert.ok(corsSource.includes('"https://www.tobydiggsdeals.com"'), 'the www Toby custom domain must be allowed by Edge Function CORS');
+const portalSource = readFileSync(new URL('../supabase/functions/create-customer-portal-session/index.ts', import.meta.url), 'utf8');
+assert.ok(corsSource.includes('"https://tobydigsdeals.com"'), 'the Toby custom domain must be allowed by Edge Function CORS');
+assert.ok(corsSource.includes('"https://www.tobydigsdeals.com"'), 'the www Toby custom domain must be allowed by Edge Function CORS');
+assert.ok(portalSource.includes('"https://tobydigsdeals.com"'), 'the Toby custom domain must be allowed by customer portal CORS');
+assert.ok(portalSource.includes('"https://www.tobydigsdeals.com"'), 'the www Toby custom domain must be allowed by customer portal CORS');
+assert.ok(!corsSource.includes('tobydiggsdeals.com'), 'the misspelled Toby domain must not be allowed by Edge Function CORS');
+assert.ok(!portalSource.includes('tobydiggsdeals.com'), 'the misspelled Toby domain must not be allowed by customer portal CORS');
 assert.match(appSource, /consumePendingBillingAction/);
 assert.match(appSource, /setPendingTrigger\(\{ \.\.\.pending\.trigger/);
 assert.match(modalSource, /onCheckoutStart\(trigger, sessionData\.session\.user\.id\)/);
