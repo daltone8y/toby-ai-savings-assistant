@@ -7,6 +7,10 @@
 [functions.search-deals]
 verify_jwt = true
 
+# Experimental conversational AI endpoint. Keep JWT verification enabled.
+[functions.toby-chat]
+verify_jwt = true
+
 [functions.unlock-deal]
 verify_jwt = true
 

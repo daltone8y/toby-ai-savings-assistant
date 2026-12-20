@@ -428,7 +428,6 @@ export default function App() {
           ) : (
             <>
               <ResultsDashboard result={result} zipCode={settings.zipCode} onPaywall={requestPaywall} unlocked={unlocked} pendingTrigger={pendingTrigger} onActionComplete={() => setPendingTrigger(null)} onNewSearch={handleNewSearch} />
-              <DealConversation result={result} />
             </>
           )
         )}
@@ -481,6 +480,10 @@ export default function App() {
             )}
           </div>
           </>
+        )}
+
+        {!isLoading && !error && (
+          <DealConversation result={result ?? undefined} enabled={import.meta.env.VITE_TOBY_CHAT_ENABLED === 'true'} onSearchResult={nextResult => { setResult(nextResult); void refreshQuota(); }} />
         )}
       </main>
 

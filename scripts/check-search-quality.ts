@@ -1,6 +1,7 @@
 import {
   deduplicateBySourceUrl,
   isRelevantSearchResult,
+  isConversationalGreeting,
 } from "../supabase/functions/_shared/searchQuality.ts";
 
 function assert(condition: boolean, message: string): void {
@@ -61,5 +62,9 @@ const sameMerchant = [
 ];
 const kept = deduplicateBySourceUrl(sameMerchant);
 assert(kept.length === 2, "Distinct offers from one merchant should remain; tracking duplicates should collapse");
+
+assert(isConversationalGreeting("what's up Toby"), "A casual Toby greeting must not trigger deal search");
+assert(isConversationalGreeting("Hey, Toby!"), "A direct greeting must not trigger deal search");
+assert(!isConversationalGreeting("find pizza deals near me"), "A shopping request must not be treated as a greeting");
 
 console.log("Search quality checks passed.");
