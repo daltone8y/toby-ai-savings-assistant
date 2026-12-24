@@ -79,7 +79,7 @@ function stubFetch(responses: Array<{ status: number; text?: string }>) {
   const impl = (async (url: string, init: RequestInit) => {
     calls.push({
       url: String(url),
-      body: JSON.parse(String(init.body)) as Array<Record<string, unknown>>,
+      body: init.body ? JSON.parse(String(init.body)) as Array<Record<string, unknown>> : [],
     });
     const scripted = responses[Math.min(index, responses.length - 1)];
     index += 1;
@@ -170,7 +170,7 @@ async function main(): Promise<void> {
           current_period_end: periodEnd,
           cancel_at_period_end: false,
           metadata: { user_id: userId },
-          items: { data: [{ price: { id: 'price_test_monthly', recurring: { interval: 'month' } } }] },
+          items: { data: [{ quantity: 1, price: { id: 'price_test_monthly', active: true, type: 'recurring', currency: 'usd', unit_amount: 799, lookup_key: 'toby_plus_monthly', metadata: { toby_plus: '1' }, recurring: { interval: 'month', interval_count: 1 } } }] },
         },
       },
     });
@@ -184,10 +184,11 @@ async function main(): Promise<void> {
     });
 
     check('subscription-created event returns 200', result.status === 200, JSON.stringify(result.body));
-    check('subscription-created event writes one row', calls.length === 1, `writes: ${calls.length}`);
-    check('subscription upsert conflicts on user_id', calls[0]?.url === 'https://stub.supabase.co/rest/v1/subscriptions?on_conflict=user_id', calls[0]?.url);
+    const writes = calls.filter((c) => c.url.includes('on_conflict=user_id'));
+    check('subscription-created event writes one row', writes.length === 1, `writes: ${writes.length}`);
+    check('subscription upsert conflicts on user_id', writes[0]?.url === 'https://stub.supabase.co/rest/v1/subscriptions?on_conflict=user_id', writes[0]?.url);
 
-    const row = calls[0]?.body[0] ?? {};
+    const row = writes[0]?.body[0] ?? {};
     check('subscription row belongs to the signed-up user', row.user_id === userId, String(row.user_id));
     check('subscription row activates Toby Plus', row.plan === 'plus' && row.status === 'active', `${row.plan}/${row.status}`);
     check('subscription row stores Stripe subscription id', row.stripe_subscription_id === 'sub_test_monthly_123', String(row.stripe_subscription_id));
@@ -206,7 +207,7 @@ async function main(): Promise<void> {
           current_period_end: periodEnd,
           cancel_at_period_end: true,
           metadata: { user_id: userId },
-          items: { data: [{ price: { id: 'price_test_monthly', recurring: { interval: 'month' } } }] },
+          items: { data: [{ quantity: 1, price: { id: 'price_test_monthly', active: true, type: 'recurring', currency: 'usd', unit_amount: 799, lookup_key: 'toby_plus_monthly', metadata: { toby_plus: '1' }, recurring: { interval: 'month', interval_count: 1 } } }] },
         },
       },
     });
@@ -239,7 +240,8 @@ async function main(): Promise<void> {
           metadata: { user_id: userId },
           items: { data: [{
             current_period_end: periodEnd,
-            price: { id: 'price_test_annual', recurring: { interval: 'year' } },
+            quantity: 1,
+            price: { id: 'price_test_annual', active: true, type: 'recurring', currency: 'usd', unit_amount: 5999, lookup_key: 'toby_plus_annual', metadata: { toby_plus: '1' }, recurring: { interval: 'year', interval_count: 1 } },
           }] },
         },
       },
@@ -252,7 +254,7 @@ async function main(): Promise<void> {
       fetchImpl: impl,
       nowMs: now,
     });
-    const row = calls[0]?.body[0] ?? {};
+    const row = calls.filter((c) => c.url.includes('on_conflict=user_id'))[0]?.body[0] ?? {};
     check('new Stripe item-level period end is accepted', result.status === 200, JSON.stringify(result.body));
     check('new Stripe item-level period end is saved', row.current_period_end === new Date(periodEnd * 1000).toISOString(), String(row.current_period_end));
     check('new Stripe item-level annual price is preserved', row.billing_interval === 'year', String(row.billing_interval));

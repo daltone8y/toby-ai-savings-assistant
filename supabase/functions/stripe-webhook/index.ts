@@ -40,6 +40,10 @@ Deno.serve(async (request: Request): Promise<Response> => {
     supabaseUrl: Deno.env.get("SUPABASE_URL") ?? "",
     serviceRoleKey: Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
     webhookSecret: Deno.env.get("STRIPE_WEBHOOK_SECRET") ?? "",
+    // Optional: when set, subscription state is re-read from Stripe so
+    // out-of-order/replayed events converge on current state.
+    stripeSecretKey: Deno.env.get("STRIPE_SECRET_KEY") ?? undefined,
+    expectedProductId: Deno.env.get("STRIPE_PRODUCT_ID") ?? null,
   });
 
   if (result.status >= 400) {

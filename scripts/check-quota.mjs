@@ -89,7 +89,7 @@ assert.match(checkout, /integration_identifier/);
 assert.match(checkout, /toby_plus_annual/);
 assert.match(checkout, /toby_plus_monthly/);
 assert.match(checkout, /billing_interval/);
-assert.match(checkout, /alreadyHasPaidAccess/);
+assert.match(checkout, /isBlockingSubscription/, 'checkout must block duplicate subscriptions server-side');
 assert.match(webhook, /customer\.subscription\.created/);
 assert.match(webhook, /customer\.subscription\.updated/);
 assert.match(webhook, /customer\.subscription\.deleted/);
