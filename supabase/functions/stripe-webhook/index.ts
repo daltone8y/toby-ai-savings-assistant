@@ -1,20 +1,35 @@
 /**
- * stripe-webhook — issues a lifetime-pass license key when a checkout is paid.
+ * stripe-webhook — Toby Plus subscription lifecycle, refunds/disputes, and
+ * the legacy lifetime-pass license key.
  *
- * This is the missing half of the paywall: a payment previously produced no key
- * at all. Stripe now calls this endpoint after checkout, we verify the
- * signature, and exactly one row is inserted into `license_keys` per session.
+ * Subscription events keep the `subscriptions` row in sync; a full refund
+ * or opened dispute writes a durable hold (stripe_billing_holds) that later
+ * lifecycle events for that subscription cannot overwrite, and a full
+ * refund cancels the Stripe subscription. Processed event ids are recorded
+ * (stripe_webhook_events) for dedup/ordering. All decision logic lives in
+ * ../_shared/webhook-handler.ts.
+ *
+ * Stripe webhook endpoint must subscribe to:
+ *   checkout.session.completed, checkout.session.async_payment_succeeded,
+ *   customer.subscription.created/updated/deleted,
+ *   charge.refunded, charge.dispute.created, charge.dispute.closed
  *
  * Configuration (Supabase -> Edge Functions -> Secrets):
  *   STRIPE_WEBHOOK_SECRET   whsec_... from the Stripe webhook endpoint
+ *   STRIPE_SECRET_KEY       required: re-reads subscription/charge/invoice
+ *                           state, resolves disputes via their charge, and
+ *                           cancels the subscription on a full refund
+ *   STRIPE_PRODUCT_ID       optional expected Toby Plus product id
+ *   STRIPE_ALLOW_TEST_MODE_EVENTS
+ *                           default unset/false: test-mode events are
+ *                           ignored. Set "true" ONLY on the isolated test
+ *                           Supabase project for test-mode E2E; NEVER in
+ *                           production.
  *   SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY are injected automatically.
  *
  * verify_jwt = false on purpose: Stripe cannot present a Supabase JWT, so
  * authenticity comes from the Stripe-Signature HMAC instead. RLS on
  * `license_keys` stays deny-all; the service role is used only here.
- *
- * All decision logic lives in ../_shared/webhook-handler.ts so it can be
- * exercised locally without a live database.
  */
 
 import { handleStripeWebhook } from "../_shared/webhook-handler.ts";
@@ -40,10 +55,16 @@ Deno.serve(async (request: Request): Promise<Response> => {
     supabaseUrl: Deno.env.get("SUPABASE_URL") ?? "",
     serviceRoleKey: Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
     webhookSecret: Deno.env.get("STRIPE_WEBHOOK_SECRET") ?? "",
-    // Optional: when set, subscription state is re-read from Stripe so
-    // out-of-order/replayed events converge on current state.
+    // Required in production: state is re-read from Stripe so
+    // out-of-order/replayed events converge on current state, disputes
+    // resolve via their charge, and full refunds cancel the subscription.
+    // A failed re-read returns a retryable 500 instead of trusting a stale
+    // payload.
     stripeSecretKey: Deno.env.get("STRIPE_SECRET_KEY") ?? undefined,
     expectedProductId: Deno.env.get("STRIPE_PRODUCT_ID") ?? null,
+    // Default false (production-safe). Only the isolated test project sets
+    // this to "true" so Stripe test-mode events can be exercised end to end.
+    allowTestModeEvents: Deno.env.get("STRIPE_ALLOW_TEST_MODE_EVENTS") === "true",
   });
 
   if (result.status >= 400) {

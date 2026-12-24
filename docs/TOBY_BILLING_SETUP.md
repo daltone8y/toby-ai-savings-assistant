@@ -67,7 +67,35 @@ searches, no expiry) and
 `20261224010000_checkout_reservations.sql` (per-user checkout reservation
 lease claimed atomically before Stripe, so concurrent monthly+annual
 checkouts cannot both be paid; the Checkout Session `expires_at` is
-aligned to the lease). Migrations are additive; never edit an applied one.
+aligned to the lease) and
+`20261224020000_stripe_webhook_holds_and_dedup.sql` (service-role-only
+`stripe_billing_holds` + `stripe_webhook_events`, RLS enabled with no
+client policies, plus an `effective_plan()` that honours holds and the
+past_due grace rule below). Migrations are additive; never edit an
+applied one. Apply the holds/dedup migration **before** deploying a
+`stripe-webhook` build that reads those tables on every event.
+
+Billing rules the holds migration + webhook implement together:
+
+- **Refund/dispute hold:** a full refund or opened dispute ends/suspends
+  Plus immediately and writes a durable hold for that Stripe subscription,
+  so a later `customer.subscription.updated`/`deleted` for the same
+  subscription cannot restore Plus. Resubscribing creates a new
+  subscription id and is not held. A dispute won releases the dispute
+  hold; refund holds are released only manually.
+- **Full refund cancels** the Stripe subscription (not just the local
+  row), so it cannot renew. A dispute lost also cancels; a dispute opened
+  only suspends Plus while it is contested. Disputes are resolved
+  charge -> invoice -> subscription (real dispute objects carry no
+  `customer` field).
+- **past_due grace:** `past_due` keeps Plus only inside the paid period
+  (while Stripe retries the card). At/after `current_period_end`,
+  `past_due` is Free. The stored plan and `effective_plan()` use the same
+  rule.
+- **Dedup/ordering:** processed event ids are recorded after successful
+  processing; replays are ignored and stale subscription events cannot
+  overwrite newer state. Stripe re-read or database failures return a
+  retryable 500 (event not recorded) so Stripe retries.
 
 ## Required Stripe webhook events
 
@@ -120,7 +148,12 @@ In test mode (test project only, with `STRIPE_ALLOW_TEST_MODE_EVENTS=true` there
    expires.
 6. Negatives: cancelled/declined checkout grants nothing; duplicate
    checkout while subscribed is 409; webhook resend is harmless.
-7. Full refund and opened dispute end/suspend Plus; partial refund does not.
+7. Full refund ends Plus immediately, cancels the Stripe subscription,
+   and a later subscription update does not restore Plus; resubscribing
+   grants Plus on the new subscription. Opened dispute suspends Plus,
+   dispute won restores it, dispute lost ends it and cancels. Partial
+   refund does not change Plus. `past_due` inside the paid period keeps
+   Plus; after period end it is Free.
 8. Verify another user cannot read or change the first user's profile,
    subscription, or checkout reservation.
 
