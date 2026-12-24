@@ -90,3 +90,39 @@ const junk = [
   { title: "Restaurants in Ocala", url: "https://www.groupon.com/local/ocala/restaurants", content: "Browse restaurants in Ocala with dinner deals, discounts and local offers listed for you." },
 ];
 for (const j of junk) assert(!isRelevantSearchResult(j, "dinner deals", "B"), `Junk must be filtered: ${j.title}`);
+
+// --- Dec 23 rerun regressions: retrieval, not just filtering ---
+import { buildSearchPlan, classifySearchIntent, sourceRank, hasOfferSignal, extractActionLinks, isBlogNewsAdvice } from "../supabase/functions/_shared/searchQuality.ts";
+import { extractAddress, mentionsUserCity } from "../supabase/functions/_shared/geo.ts";
+
+const dinnerPlan = buildSearchPlan("dinner deals", "Ocala, FL", "");
+assert(!dinnerPlan.some((pl) => pl.pillar === "D"), "Advice pillar must not run on a dinner-deal search");
+assert(dinnerPlan.some((pl) => /Ocala, FL restaurant dinner specials happy hour/.test(pl.query)), "Local food query must target Ocala restaurant specials");
+assert(classifySearchIntent("dinner deals").localFood, "Dinner is local-food intent");
+
+const budgetBlog = { title: "Eating Out on a Budget", url: "https://coutooo.github.io/blog/eating-out", content: "Blog tips for dinner deals, restaurant discounts and saving money when eating out with family tonight." };
+assert(isBlogNewsAdvice(budgetBlog), "Budget blog must be recognised");
+assert(!isRelevantSearchResult(budgetBlog, "dinner deals", "D"), "Budget blog must not survive any pillar on a deal search");
+
+const pizzaPlan = buildSearchPlan("Pizza Hut deals", "Ocala, FL", "");
+assert(pizzaPlan[0].includeDomains?.includes("pizzahut.com"), "Chain search must target the official domain");
+assert(sourceRank("https://www.pizzahut.com/deals", "pizzahut.com") < sourceRank("https://pizzahutsmenu.com/deals", "pizzahut.com"), "Official Pizza Hut must outrank menu blog");
+assert(sourceRank("https://www.pizzahut.com/deals", "pizzahut.com") < sourceRank("https://groupon.com/deals/pizza-hut", "pizzahut.com"), "Official must outrank aggregator");
+assert(!isRelevantSearchResult({ title: "Pizza Hut menu prices", url: "https://pizzahutsmenu.com/", content: "Pizza Hut menu blog with deals, discounts and special offers listed for pizza lovers everywhere." }, "Pizza Hut deals", "A"), "Menu blog must be filtered");
+
+const harrysPlan = buildSearchPlan("Harry's Seafood Bar & Grille Ocala deals", "Ocala, FL", "");
+assert(harrysPlan.some((pl) => pl.query.includes("Harry's Seafood")), "Named business must be searched by name");
+assert(mentionsUserCity("https://hookedonharrys.com/location/ocala", "Ocala", "FL"), "Official location URL is local evidence");
+assert(mentionsUserCity("Visit us in Ocala, FL for dinner specials", "Ocala", "FL"), "City/state mention is local evidence");
+assert(!mentionsUserCity("Visit us in Tampa, FL", "Ocala", "FL"), "Other city is not local evidence");
+const addr = extractAddress("Harry's Seafood, 24 SE 1st Ave, Ocala, FL 34471. Happy hour specials daily.");
+assert(addr?.line === "24 SE 1st Ave" && addr.city === "Ocala" && addr.zip === "34471", `Street address must parse for distance, got ${JSON.stringify(addr)}`);
+const addr2 = extractAddress("Located at 24 SE 1st Avenue in Ocala, Florida");
+assert(addr2?.city === "Ocala" && addr2.state === "FL", `Full state name address must parse, got ${JSON.stringify(addr2)}`);
+
+assert(hasOfferSignal({ title: "Pizza Hut Deals", url: "https://www.pizzahut.com/deals", content: "Current offers for online orders." }), "Official deals page is an offer signal without a $ amount");
+assert(hasOfferSignal({ title: "Harry's Ocala", url: "https://hookedonharrys.com/location/ocala", content: "Happy hour daily with specials at the bar." }), "Happy hour is an offer signal");
+const actions = extractActionLinks("[Menu](https://hookedonharrys.com/menu) [Reserve](https://www.opentable.com/harrys)", "https://hookedonharrys.com/location/ocala");
+assert(actions.menuUrl?.includes("/menu") && actions.reservationUrl?.includes("opentable"), "Real menu/reservation links must be extracted");
+assert(!extractActionLinks("No links here", "https://example.com").menuUrl, "No menu link is invented");
+console.log("Retrieval checks passed.");

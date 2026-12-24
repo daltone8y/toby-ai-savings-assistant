@@ -4,7 +4,7 @@ import { jsonResponse, resolveCors } from "../_shared/cors.ts";
 import { sealJson, getUnlockSecret, type SecretStore } from "../_shared/crypto.ts";
 import { clientIp, consumeRateLimit } from "../_shared/rateLimit.ts";
 import { extractExpirationDate, extractSavings } from "../_shared/extraction.ts";
-import { isRelevantSearchResult, deduplicateOffers, isConversationalQuery } from "../_shared/searchQuality.ts";
+import { isRelevantSearchResult, deduplicateOffers, isConversationalQuery, buildSearchPlan, classifySearchIntent, sourceRank, hasOfferSignal, extractActionLinks, type PillarPlan } from "../_shared/searchQuality.ts";
 import {
   canShowExactDistance,
   describeUserArea,
@@ -13,6 +13,7 @@ import {
   geocodeAddress,
   haversineMiles,
   isWithinSameMetro,
+  mentionsUserCity,
   isValidZip,
   normalizeState,
   resolveUserLocation,
@@ -89,6 +90,9 @@ interface DealResult {
   /** Verified straight-line miles; only set when the deal address and the user's ZIP are both known. */
   distanceMiles?: number;
   mapsUrl?: string;
+  websiteUrl?: string;
+  menuUrl?: string;
+  reservationUrl?: string;
   locationLabel: LocationLabel;
   locationNote: string;
   verificationLabel: VerificationLabel;
@@ -98,40 +102,12 @@ interface DealResult {
   offerDetails?: string[];
 }
 
-interface QueryParts {
-  term: string;
-  location: string;
-  stores: string;
-}
-
-const SEARCH_YEAR = new Date().getUTCFullYear();
-
-const PILLAR_CONFIG = [
-  {
-    pillar: "A",
-    label: "Coupons & Cash-Back",
-    query: ({ term, stores }: QueryParts) =>
-      `${term} coupon code promo code discount Groupon deal terms ${stores} ${SEARCH_YEAR}`,
-  },
-  {
-    pillar: "B",
-    label: "Local Deals & Events",
-    query: ({ term, location, stores }: QueryParts) =>
-      `${term} local deals in-store specials ${location}${stores}`,
-  },
-  {
-    pillar: "C",
-    label: "Rebates & Loyalty Hacks",
-    query: ({ term }: QueryParts) =>
-      `${term} manufacturer rebate loyalty program rewards sign up bonus`,
-  },
-  {
-    pillar: "D",
-    label: "Strategic Savings Advice",
-    query: ({ term }: QueryParts) =>
-      `how to save money on ${term} price match negotiation cheaper alternatives`,
-  },
-] as const;
+const PILLAR_LABELS: Record<string, string> = {
+  A: "Coupons & Cash-Back",
+  B: "Local Deals & Events",
+  C: "Rebates & Loyalty Hacks",
+  D: "Strategic Savings Advice",
+};
 
 // ---------------------------------------------------------------------------
 // Utility helpers
@@ -623,6 +599,7 @@ function memoryGeoCache(): GeoCache {
  */
 async function assessDealArea(
   content: string,
+  resultUrl: string,
   pillar: string,
   location: { label: LocationLabel; note: string; isLocal: boolean },
   userLocation: UserLocation | undefined,
@@ -637,7 +614,20 @@ async function assessDealArea(
   if (!userLocation || pillar === "D") return base;
 
   const address = extractAddress(content);
-  if (!address) return base;
+  if (!address) {
+    // Official location page naming the user's city/state (e.g.
+    // hookedonharrys.com/location/ocala) is local evidence even when the
+    // snippet carries no street address. No distance is invented.
+    if (userLocation.city && userLocation.state &&
+        mentionsUserCity(`${content} ${resultUrl}`, userLocation.city, userLocation.state)) {
+      return {
+        label: "local",
+        note: `${userLocation.city}, ${normalizeState(userLocation.state)} — in your city. Exact distance needs a street address in the listing.`,
+        isLocal: true,
+      };
+    }
+    return base;
+  }
 
   const userState = normalizeState(userLocation.state || "");
   const userCity = (userLocation.city || "").trim().toLowerCase();
@@ -786,7 +776,8 @@ async function extractDealFromResult(
   if (
     pillar !== "D" &&
     savings.confidence === "low" &&
-    !(promoCode && offerType)
+    !(promoCode && offerType) &&
+    !hasOfferSignal({ title: result.title, url: result.url, content })
   ) {
     return null;
   }
@@ -799,6 +790,7 @@ async function extractDealFromResult(
   const location = detectLocation(result, pillar, zipCode, favoriteStores);
   const area = await assessDealArea(
     content,
+    result.url,
     pillar,
     location,
     userLocation,
@@ -868,6 +860,8 @@ async function extractDealFromResult(
     distance: area.distance,
     distanceMiles: area.distanceMiles,
     mapsUrl,
+    websiteUrl: result.url,
+    ...extractActionLinks(content, result.url),
     locationLabel: area.label,
     locationNote: area.note,
     verificationLabel: verification.label,
@@ -884,10 +878,8 @@ async function extractDealFromResult(
 
 async function searchPillar(
   tavilyKey: string,
-  pillarConfig: (typeof PILLAR_CONFIG)[number],
+  plan: PillarPlan,
   term: string,
-  location: string,
-  stores: string,
   secret: string | null,
   userId: string,
   freeSearchEligible: boolean,
@@ -896,7 +888,7 @@ async function searchPillar(
   userLocation?: UserLocation,
   geoDeps: GeoDeps = {},
 ): Promise<DealResult[]> {
-  const searchQuery = pillarConfig.query({ term, location, stores });
+  const searchQuery = plan.query;
 
   const response = await fetch("https://api.tavily.com/search", {
     method: "POST",
@@ -907,13 +899,13 @@ async function searchPillar(
       // Spend the deeper retrieval budget where exact deal terms matter most.
       // Coupon/code and local-offer searches get page text; broader advice and
       // rebate discovery stay lightweight to keep shared API costs controlled.
-      search_depth: pillarConfig.pillar === "A" ? "advanced" : "basic",
-      max_results: pillarConfig.pillar === "A" || pillarConfig.pillar === "B" ? 5 : 3,
+      search_depth: plan.pillar === "A" || plan.pillar === "B" ? "advanced" : "basic",
+      max_results: plan.pillar === "B" ? 8 : plan.pillar === "A" ? 6 : 3,
       include_raw_content:
-        pillarConfig.pillar === "A" || pillarConfig.pillar === "B"
-          ? "markdown"
-          : false,
+        plan.pillar === "A" || plan.pillar === "B" ? "markdown" : false,
       include_answer: true,
+      ...(plan.includeDomains ? { include_domains: plan.includeDomains } : {}),
+      ...(plan.excludeDomains.length ? { exclude_domains: plan.excludeDomains } : {}),
     }),
   });
 
@@ -927,18 +919,20 @@ async function searchPillar(
   // Prefer the extracted page body, but retain the search snippet as a fallback.
   // Cap the text sent through extraction so unusually long pages cannot overwhelm
   // a single search request or make deal parsing unnecessarily expensive.
+  // Keep the snippet AND the page body: the snippet often carries the street
+  // address that raw page text omits (Harry's lost its distance this way).
   const sourceResults = (data.results || []).map((result) => ({
     ...result,
-    content: (result.raw_content || result.content || "").trim().slice(0, 18000),
+    content: `${result.content || ""}\n${result.raw_content || ""}`.trim().slice(0, 18000),
   }));
 
   for (let i = 0; i < sourceResults.length; i++) {
-    if (!isRelevant(sourceResults[i], term, pillarConfig.pillar)) continue;
+    if (!isRelevant(sourceResults[i], term, plan.pillar)) continue;
     const deal = await extractDealFromResult(
       sourceResults[i],
       term,
-      pillarConfig.pillar,
-      pillarConfig.label,
+      plan.pillar,
+      PILLAR_LABELS[plan.pillar],
       i,
       secret,
       userId,
@@ -1129,7 +1123,6 @@ Deno.serve(async (req: Request) => {
       geoDeps,
     );
     const areaLabel = describeUserArea(userLocation);
-    const location = areaLabel ? `near ${areaLabel}` : "near me";
 
     // 4. Claim one search from the account's monthly Free or Plus allowance BEFORE any paid Tavily
     //    call. The Postgres function is atomic, so two tabs cannot both spend
@@ -1185,14 +1178,13 @@ Deno.serve(async (req: Request) => {
     };
     refundOnError = refund;
 
+    const searchPlan = buildSearchPlan(term, areaLabel, stores);
     const pillarResults = await Promise.allSettled(
-      PILLAR_CONFIG.map((pc) =>
+      searchPlan.map((plan) =>
         searchPillar(
           tavilyKey,
-          pc,
+          plan,
           term,
-          location,
-          stores,
           secret,
           user.id,
           isOwner || (
@@ -1234,14 +1226,13 @@ Deno.serve(async (req: Request) => {
       "partially-verified": 1,
       unverified: 2,
     };
-    const aggregator = /(groupon|livingsocial|retailmenot|coupons\.com|slickdeals|tripadvisor)/i;
+    const chainDomain = classifySearchIntent(term).chainDomain;
     dedupedDeals.sort((a, b) => {
-      // Official/business sources ahead of aggregator copies of the same offer.
-      const aggA = aggregator.test(a.sourceName) ? 1 : 0;
-      const aggB = aggregator.test(b.sourceName) ? 1 : 0;
-      if (aggA !== aggB) return aggA - aggB;
-      // Put actionable offers found in the user's area ahead of national ones.
+      // Local first, then official/business sources ahead of aggregators/blogs.
       if (a.isLocal !== b.isLocal) return a.isLocal ? -1 : 1;
+      const rankA = sourceRank(a.sourceUrl, chainDomain);
+      const rankB = sourceRank(b.sourceUrl, chainDomain);
+      if (rankA !== rankB) return rankA - rankB;
       const va = verificationOrder[a.verificationLabel];
       const vb = verificationOrder[b.verificationLabel];
       if (va !== vb) return va - vb;
@@ -1253,9 +1244,8 @@ Deno.serve(async (req: Request) => {
       return 0;
     });
 
-    const pillarsWithResults = PILLAR_CONFIG.filter((pc) =>
-      dedupedDeals.some((d) => d.pillar === pc.pillar),
-    );
+    const pillarsWithResults = [...new Set(searchPlan.map((pl) => pl.pillar))]
+      .filter((pillar) => dedupedDeals.some((d) => d.pillar === pillar));
 
     const dealsWithSavings = dedupedDeals.filter((d) => d.estimatedSavings != null);
     // Never sum savings across results: duplicates/composite pages inflated
@@ -1273,8 +1263,9 @@ Deno.serve(async (req: Request) => {
     }
 
     const searchQueries: Record<string, string> = {};
-    for (const pc of PILLAR_CONFIG) {
-      searchQueries[pc.pillar] = pc.query({ term, location, stores });
+    for (const pl of searchPlan) {
+      searchQueries[pl.pillar] = searchQueries[pl.pillar]
+        ? `${searchQueries[pl.pillar]} | ${pl.query}` : pl.query;
     }
 
     // A search that found nothing useful costs the user nothing.
