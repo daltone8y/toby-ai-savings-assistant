@@ -21,8 +21,8 @@ export function LandingHero({ onCreateAccount }: HeroProps) {
     <div className="relative text-center lg:text-left">
       <div className="pointer-events-none absolute -inset-8 -z-10 rounded-[2.5rem] bg-emerald-400/[0.06] blur-3xl" aria-hidden="true" />
       <div className="flex flex-col items-center gap-6 sm:gap-7 lg:flex-row lg:items-start lg:gap-8">
-        <div className="relative shrink-0 rounded-[2rem] border border-emerald-400/20 bg-gradient-to-br from-emerald-400/10 via-slate-900 to-slate-950 p-2 shadow-[0_24px_70px_rgba(16,185,129,0.12)]">
-          <TobyLoginMascot size={184} className="rounded-[1.5rem]" />
+        <div className="relative shrink-0">
+          <TobyLoginMascot size={224} />
         </div>
         <div className="max-w-xl">
           <p className="text-xs font-bold uppercase tracking-[0.22em] text-emerald-400">Your savings sidekick</p>
