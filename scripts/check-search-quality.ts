@@ -237,3 +237,5 @@ assert(isRelevantSearchResult(
   namedTerm, "B", "Ocala"), "Own-city guide fallback may remain for a named search");
 console.log("Card-title and wrong-city guide regression checks passed.");
 assert(cleanBusinessTitle("Cantina Tex-Mex & Tequila - Ocala") === "Cantina Tex-Mex & Tequila", "Hyphenated names must not truncate at the hyphen");
+assert(cleanBusinessTitle("Ocala - Harry's Seafood Bar & Grille") === "Harry's Seafood Bar & Grille", "Hyphen-separated city segment must not be the card title");
+assert(buildMapsQuery({ merchant: "18 South Restaurant & Saloon", city: "Ocala", state: "FL" }) === "18 South Restaurant & Saloon, Ocala, FL", "Digit-start business names get a Maps destination");

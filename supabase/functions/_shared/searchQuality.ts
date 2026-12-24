@@ -190,7 +190,7 @@ export function buildMapsQuery(input: {
   }
   const name = (input.businessName || input.merchant || "").trim();
   if (!name || !input.city || !input.state) return undefined;
-  if (/^(happy hour|kids eat free|best|top|\d+)\b/i.test(name) || /\b(deals|specials)\s+(in|by)\b/i.test(name)) return undefined;
+  if (/^(happy hour|kids eat free|best|top|\d+\s+(best|top))\b/i.test(name) || /\b(deals|specials)\s+(in|by)\b/i.test(name)) return undefined;
   const city = input.city.trim();
   const nameNoCity = name.replace(new RegExp(`\\s+${city.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i"), "").trim();
   return `${nameNoCity || name}, ${city}, ${input.state.trim()}`;
@@ -203,12 +203,12 @@ export function buildMapsQuery(input: {
  * "Reservations").
  */
 export function cleanBusinessTitle(title: string): string {
-  const segments = title.split(/\s*(?:\||::|•)\s*/).map((part) => part.trim()).filter(Boolean);
+  const segments = title.split(/\s*(?:\||::|•)\s*|\s+[–—-]\s+/).map((part) => part.trim()).filter(Boolean);
   const weak = (seg: string) =>
     seg.split(/\s+/).length < 2 ||
     /^(reservations?|events?|menu|menus|specials?|home|welcome|locations?|contact|about)$/i.test(seg);
   const chosen = segments.find((seg) => !weak(seg)) || segments[0] || title.trim();
-  return chosen.replace(/\s+[–—-]\s+.*$/, "").trim().substring(0, 80) || title.trim().substring(0, 80);
+  return chosen.trim().substring(0, 80) || title.trim().substring(0, 80);
 }
 
 /**
