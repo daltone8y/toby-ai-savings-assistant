@@ -2,7 +2,7 @@
  * Regression checks for the deal-text extraction helpers used by search-deals.
  * Run with: npm run check:extraction
  */
-import { extractExpirationDate, extractSavings } from "../supabase/functions/_shared/extraction.ts";
+import { extractExpirationDate, extractSavings, isExpiredExpirationDate } from "../supabase/functions/_shared/extraction.ts";
 
 let failures = 0;
 
@@ -55,6 +55,9 @@ check("yearless December resolves forward", /may be expired/.test(staleYearless 
 
 const oldYearless = extractExpirationDate("Expires January 2, 2025", new Date("2026-10-31T00:00:00Z"));
 check("past yearless date is flagged", /may be expired/.test(oldYearless ?? ""), true);
+check("expired marker is blocked", isExpiredExpirationDate(oldYearless), true);
+check("future expiration is not blocked", isExpiredExpirationDate(parsedYearless), false);
+check("missing expiration is not blocked", isExpiredExpirationDate(undefined), false);
 
 const numeric = extractExpirationDate("Sale ends 12/31/2026", new Date("2026-10-31T00:00:00Z"));
 check("numeric date is parsed", /12\/31\/2026/.test(numeric ?? ""), true);
