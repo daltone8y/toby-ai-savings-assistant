@@ -1,4 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { portalEligible } from "../_shared/billing.ts";
 const PRODUCTION_ORIGINS = [
   "https://toby-ai-savings-assistant.pages.dev",
   "https://tobydigsdeals.com",
@@ -64,20 +65,12 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ error: "Subscription details are temporarily unavailable. Please try again." }, 503, cors);
   }
 
-  const status = String(subscription?.status || "").toLowerCase();
-  const periodEnd = subscription?.current_period_end
-    ? Date.parse(subscription.current_period_end)
-    : Number.NaN;
-  const hasCurrentAccess =
-    ["active", "trialing", "past_due"].includes(status) ||
-    (status === "canceled" && Number.isFinite(periodEnd) && periodEnd > Date.now());
-  if (
-    subscription?.plan !== "plus" ||
-    !hasCurrentAccess ||
-    typeof subscription?.stripe_customer_id !== "string" ||
-    !subscription.stripe_customer_id.startsWith("cus_")
-  ) {
-    return jsonResponse({ error: "No active Toby Plus subscription was found for this account." }, 404, cors);
+  // Anyone with a Stripe customer record may open the portal — including
+  // former, incomplete, unpaid and paused subscribers, who need it most to
+  // fix a card or see invoices. The customer id comes from the signed-in
+  // user's own row, so this cannot open anyone else's portal.
+  if (!portalEligible(subscription?.stripe_customer_id)) {
+    return jsonResponse({ error: "No Toby Plus billing account was found for this account yet." }, 404, cors);
   }
 
   const form = new URLSearchParams();
