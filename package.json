@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.app.json",
     "check:extraction": "npx --yes tsx@4.20.6 scripts/check-extraction.ts",
     "check:paywall": "node scripts/check-paywall.mjs",
-    "check:stripe": "npx --yes tsx@4.20.6 scripts/check-stripe-issuer.ts",
+    "check:stripe": "npx --yes tsx@4.20.6 scripts/check-stripe-issuer.ts && npm run check:stripe-billing",
     "setup:plans": "npx --yes tsx@4.20.6 scripts/setup-stripe-plans.ts",
     "check:promo-paywall": "npx --yes tsx@4.20.6 scripts/check-promo-paywall.ts",
     "check:quota": "node scripts/check-quota.mjs",
