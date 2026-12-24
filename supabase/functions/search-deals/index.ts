@@ -4,7 +4,7 @@ import { jsonResponse, resolveCors } from "../_shared/cors.ts";
 import { sealJson, getUnlockSecret, type SecretStore } from "../_shared/crypto.ts";
 import { clientIp, consumeRateLimit } from "../_shared/rateLimit.ts";
 import { extractExpirationDate, extractSavings } from "../_shared/extraction.ts";
-import { isRelevantSearchResult, deduplicateOffers, isConversationalQuery, buildSearchPlan, classifySearchIntent, sourceRank, hasOfferSignal, extractActionLinks, type PillarPlan } from "../_shared/searchQuality.ts";
+import { isRelevantSearchResult, deduplicateOffers, isConversationalQuery, buildSearchPlan, classifySearchIntent, sourceRank, hasOfferSignal, extractActionLinks, extractMerchantName, buildMapsQuery, isNamedBusinessResult, isOfficialBusinessPage, stripAreaFromBusinessName, type PillarPlan } from "../_shared/searchQuality.ts";
 import {
   canShowExactDistance,
   describeUserArea,
@@ -13,6 +13,7 @@ import {
   geocodeAddress,
   haversineMiles,
   isWithinSameMetro,
+  isDisplayableDistance,
   mentionsUserCity,
   isValidZip,
   normalizeState,
@@ -158,37 +159,17 @@ function truncateDescription(text: string, maxLen = 240): string {
 
 function extractMerchant(
   result: TavilyResult,
-  hostname: string,
+  term: string,
+  userLocation?: UserLocation,
 ): string | undefined {
-  const content = result.content || "";
-  const title = result.title || "";
-
-  // Look for "at <Store>" patterns
-  const atStoreMatch = content.match(/\bat\s+([A-Z][a-zA-Z0-9]+(?:\s+[A-Z][a-zA-Z0-9]+)?)\b/);
-  if (atStoreMatch) return atStoreMatch[1];
-
-  // Look for known retailer names in content or title
-  const knownRetailers = [
-    "Walmart", "Target", "Amazon", "Best Buy", "Costco", "Kroger",
-    "Dollar General", "Dollar Tree", "Family Dollar", "Walgreens",
-    "CVS", "Home Depot", "Lowes", "Macy's", "Kohl's", "TJ Maxx",
-    "Marshalls", "Ross", "Aldi", "Trader Joe's", "Publix", "Safeway",
-    "Sam's Club", "BJ's", "Rite Aid", "Staples", "Office Depot",
-    "Big Lots", "Five Below", "IKEA", "Nordstrom", "Gap", "Old Navy",
-  ];
-  for (const retailer of knownRetailers) {
-    if (content.includes(retailer) || title.includes(retailer)) {
-      return retailer;
-    }
-  }
-
-  // Fall back to domain-derived name (capitalize first letter)
-  const domainMatch = hostname.match(/^([a-z]+)/);
-  if (domainMatch) {
-    return domainMatch[1].charAt(0).toUpperCase() + domainMatch[1].slice(1);
-  }
-
-  return undefined;
+  const intent = classifySearchIntent(term);
+  const businessName = intent.businessName
+    ? stripAreaFromBusinessName(intent.businessName, describeUserArea(userLocation ?? { city: "", state: "", point: null, precision: "unknown" }))
+    : undefined;
+  return extractMerchantName(
+    { title: result.title, url: result.url, content: result.content || "" },
+    businessName,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -221,7 +202,10 @@ function detectOfferType(content: string): string | undefined {
   if (/coupon\s*code|promo\s*code|promo\s*code/.test(lower)) return "Coupon Code";
   if (/cashback|cash\s*back/.test(lower)) return "Cash Back";
   if (/rebate/.test(lower)) return "Rebate";
+  if (/bonus\s+(gift\s+)?card/.test(lower)) return "Bonus Gift Card";
   if (/buy\s+one\s+get\s+one|bogo/.test(lower)) return "BOGO";
+  if (/happy\s+hour/.test(lower)) return "Happy Hour Special";
+  if (/daily\s+special|early\s+bird|kids\s+eat\s+free/.test(lower)) return "Daily Special";
   if (/loyalty|rewards?\s+program|sign\s*up\s*bonus/.test(lower)) return "Loyalty Reward";
   if (/clearance|closeout|final\s*sale/.test(lower)) return "Clearance";
   if (/free\s*shipping/.test(lower)) return "Free Shipping";
@@ -704,14 +688,31 @@ async function assessDealArea(
 
   const dealPoint = await geocodeAddress(address, geoDeps);
   if (!dealPoint) {
-    return {
-      label: promoted,
-      note: `${where} — exact distance could not be verified for this listing.`,
-      isLocal: true,
-    };
+    // No street-level point (and no ZIP-centroid substitute): local only
+    // when the city itself matches, with no invented mileage.
+    return sameCity
+      ? {
+          label: promoted,
+          note: `${address.line ? `${address.line}, ` : ""}${where} — in your city. Exact distance could not be verified for this listing.`,
+          isLocal: true,
+        }
+      : {
+          label: "unverified",
+          note: `${where} — Toby could not verify whether this is near your saved city.`,
+          isLocal: false,
+        };
   }
 
   const miles = haversineMiles(userLocation.point, dealPoint);
+  if (!isDisplayableDistance(miles)) {
+    // Same-ZIP/centroid artifact ("0.0 miles away"): keep the local label,
+    // suppress the fake precision.
+    return {
+      label: promoted,
+      note: `${address.line ? `${address.line}, ` : ""}${where} — in your ZIP code area.`,
+      isLocal: true,
+    };
+  }
   const distance = `${formatMiles(miles)} miles away`;
   const distanceMiles = Math.round(miles * 10) / 10;
 
@@ -758,7 +759,13 @@ async function extractDealFromResult(
   const content = result.content || "";
   const hostname = extractHostname(result.url);
   const savings = extractSavings(content);
-  const merchant = extractMerchant(result, hostname);
+  const merchant = extractMerchant(result, term, userLocation);
+  const intent = classifySearchIntent(term);
+  const namedBusiness = intent.businessName
+    ? stripAreaFromBusinessName(intent.businessName, userLocation ? describeUserArea(userLocation) : "")
+    : undefined;
+  const isNamedResult = !!namedBusiness &&
+    isNamedBusinessResult({ title: result.title, url: result.url, content }, namedBusiness);
   const extractedCode = extractPromoCode(content, term);
   // A merchant/store name is not a coupon code, even when a search snippet
   // places it after a misleading "promo code" label.
@@ -777,7 +784,10 @@ async function extractDealFromResult(
     pillar !== "D" &&
     savings.confidence === "low" &&
     !(promoCode && offerType) &&
-    !hasOfferSignal({ title: result.title, url: result.url, content })
+    !hasOfferSignal({ title: result.title, url: result.url, content }) &&
+    // The named business's own page is usable without a $ offer (official
+    // location/menu/reserve/directions); savings stay honestly null.
+    !isNamedResult
   ) {
     return null;
   }
@@ -797,16 +807,24 @@ async function extractDealFromResult(
     geoDeps,
   );
   const addressForMaps = extractAddress(content);
-  const mapsQuery = addressForMaps
-    ? `${addressForMaps.line ? `${addressForMaps.line}, ` : ''}${addressForMaps.city}, ${addressForMaps.state}`
-    : userLocation?.city && userLocation.state
-      ? `${cleanTitle(result.title)}, ${userLocation.city}, ${userLocation.state}`
-      : '';
-  // Local-deal searches should always offer a Maps lookup when the user's
-  // saved city/state is known. A verified address is preferred; otherwise
-  // search the result title in the user's city without inventing a distance.
+  // Maps only to a real address or business name + city — never a page title.
+  const mapsQuery = buildMapsQuery({
+    addressLine: addressForMaps?.line,
+    addressCity: addressForMaps?.city,
+    addressState: addressForMaps?.state,
+    merchant,
+    businessName: isNamedResult ? namedBusiness : undefined,
+    city: userLocation?.city,
+    state: userLocation?.state ? normalizeState(userLocation.state) : undefined,
+  });
   const mapsUrl = (pillar === "B" || area.isLocal) && mapsQuery
     ? `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(mapsQuery)}`
+    : undefined;
+  // "Website" tap only when the source really is the business's own site,
+  // not a guide/aggregator page about it.
+  const websiteUrl = sourceRank(result.url, intent.chainDomain, namedBusiness, result.title) <= 1 ||
+      isOfficialBusinessPage({ title: result.title, url: result.url, content }, namedBusiness, intent.chainDomain)
+    ? result.url
     : undefined;
 
   const verification = assessVerification(
@@ -860,7 +878,7 @@ async function extractDealFromResult(
     distance: area.distance,
     distanceMiles: area.distanceMiles,
     mapsUrl,
-    websiteUrl: result.url,
+    websiteUrl,
     ...extractActionLinks(content, result.url),
     locationLabel: area.label,
     locationNote: area.note,
@@ -1217,21 +1235,24 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    // Deduplicate across all pillars
-    const dedupedDeals = deduplicateDeals(allDeals);
-
-    // Sort: verified deals with savings first, then partially-verified, then unverified
+    // Sort BEFORE dedupe so the official/local copy is the one kept and
+    // duplicates only enrich it (address/distance/menu/reserve merged in).
     const verificationOrder: Record<VerificationLabel, number> = {
       verified: 0,
       "partially-verified": 1,
       unverified: 2,
     };
-    const chainDomain = classifySearchIntent(term).chainDomain;
-    dedupedDeals.sort((a, b) => {
-      // Local first, then official/business sources ahead of aggregators/blogs.
+    const sortIntent = classifySearchIntent(term);
+    const chainDomain = sortIntent.chainDomain;
+    const namedForRank = sortIntent.businessName
+      ? stripAreaFromBusinessName(sortIntent.businessName, areaLabel)
+      : undefined;
+    const compareDeals = (a: DealResult, b: DealResult): number => {
+      const rankA = sourceRank(a.sourceUrl, chainDomain, namedForRank, a.businessName);
+      const rankB = sourceRank(b.sourceUrl, chainDomain, namedForRank, b.businessName);
+      // Official chain/named-business page first, then local, then source rank.
+      if ((rankA === 0) !== (rankB === 0)) return rankA === 0 ? -1 : 1;
       if (a.isLocal !== b.isLocal) return a.isLocal ? -1 : 1;
-      const rankA = sourceRank(a.sourceUrl, chainDomain);
-      const rankB = sourceRank(b.sourceUrl, chainDomain);
       if (rankA !== rankB) return rankA - rankB;
       const va = verificationOrder[a.verificationLabel];
       const vb = verificationOrder[b.verificationLabel];
@@ -1242,7 +1263,10 @@ Deno.serve(async (req: Request) => {
       if (a.estimatedSavings != null) return -1;
       if (b.estimatedSavings != null) return 1;
       return 0;
-    });
+    };
+    allDeals.sort(compareDeals);
+    const dedupedDeals = deduplicateDeals(allDeals);
+    dedupedDeals.sort(compareDeals);
 
     const pillarsWithResults = [...new Set(searchPlan.map((pl) => pl.pillar))]
       .filter((pillar) => dedupedDeals.some((d) => d.pillar === pillar));
