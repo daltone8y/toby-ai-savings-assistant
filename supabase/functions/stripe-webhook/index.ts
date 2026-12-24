@@ -5,9 +5,12 @@
  * Subscription events keep the `subscriptions` row in sync; a full refund
  * or opened dispute writes a durable hold (stripe_billing_holds) that later
  * lifecycle events for that subscription cannot overwrite, and a full
- * refund cancels the Stripe subscription. Processed event ids are recorded
- * (stripe_webhook_events) for dedup/ordering. All decision logic lives in
- * ../_shared/webhook-handler.ts.
+ * refund cancels the Stripe subscription. A second active approved-price
+ * subscription for a user who already has a different active subscription
+ * is auto-cancelled and its paid charge refunded (original kept, durable
+ * hold/log recorded, idempotent on replay/retry). Processed event ids are
+ * recorded (stripe_webhook_events) for dedup/ordering. All decision logic
+ * lives in ../_shared/webhook-handler.ts.
  *
  * Stripe webhook endpoint must subscribe to:
  *   checkout.session.completed, checkout.session.async_payment_succeeded,
@@ -17,8 +20,11 @@
  * Configuration (Supabase -> Edge Functions -> Secrets):
  *   STRIPE_WEBHOOK_SECRET   whsec_... from the Stripe webhook endpoint
  *   STRIPE_SECRET_KEY       required: re-reads subscription/charge/invoice
- *                           state, resolves disputes via their charge, and
- *                           cancels the subscription on a full refund
+ *                           state, resolves disputes via their charge,
+ *                           cancels the subscription on a full refund, and
+ *                           cancels+refunds a duplicate subscription. The
+ *                           key needs permission to cancel subscriptions
+ *                           and create refunds.
  *   STRIPE_PRODUCT_ID       optional expected Toby Plus product id
  *   STRIPE_ALLOW_TEST_MODE_EVENTS
  *                           default unset/false: test-mode events are
