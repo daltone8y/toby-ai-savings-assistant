@@ -96,6 +96,20 @@ Billing rules the holds migration + webhook implement together:
   processing; replays are ignored and stale subscription events cannot
   overwrite newer state. Stripe re-read or database failures return a
   retryable 500 (event not recorded) so Stripe retries.
+- **Duplicate-subscription safeguard:** checkout reservation should prevent
+  duplicates, but if the webhook still sees a second active/trialing
+  approved-price ($7.99/mo or $59.99/yr) subscription for a user who
+  already has a different active/trialing subscription, it writes a durable
+  refund hold for the duplicate, cancels the duplicate (newest) in Stripe,
+  and refunds its paid charge in full with reason `duplicate`. The original
+  subscription and local row are kept. Replays/retries are idempotent
+  (pending hold + Stripe cancelled/refunded state + deterministic refund
+  idempotency key), and any Stripe/database failure returns a retryable 500
+  so Stripe redelivers until the cancel+refund completes. Duplicates at an
+  unapproved price, or while the original is past_due/incomplete/unpaid/
+  paused, are ignored without refund for manual review. The Stripe secret
+  key used by `stripe-webhook` must be allowed to cancel subscriptions and
+  create refunds.
 
 ## Required Stripe webhook events
 
@@ -147,7 +161,9 @@ In test mode (test project only, with `STRIPE_ALLOW_TEST_MODE_EVENTS=true` there
    session; an abandoned session blocks the other interval until it
    expires.
 6. Negatives: cancelled/declined checkout grants nothing; duplicate
-   checkout while subscribed is 409; webhook resend is harmless.
+   checkout while subscribed is 409; webhook resend is harmless. If a
+   second active subscription is created anyway (test mode), the webhook
+   cancels and refunds the duplicate and keeps the original.
 7. Full refund ends Plus immediately, cancels the Stripe subscription,
    and a later subscription update does not restore Plus; resubscribing
    grants Plus on the new subscription. Opened dispute suspends Plus,

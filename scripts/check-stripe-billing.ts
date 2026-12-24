@@ -6,7 +6,8 @@
  * Exercises the real shared billing rules and webhook handler against a
  * stateful stub of PostgREST (subscriptions / stripe_billing_holds /
  * stripe_webhook_events) and the Stripe API (subscription/charge/invoice
- * re-reads and subscription cancel). No network, no Stripe account, no real
+ * re-reads, subscription cancel and duplicate-subscription refunds, with
+ * failure injection). No network, no Stripe account, no real
  * payment. Plus static assertions on the checkout/portal edge functions,
  * which cannot be imported locally because they call Deno.serve.
  *
@@ -119,9 +120,15 @@ interface World {
   stripeSubs: Map<string, Row>;     // Stripe subscriptions by id
   charges: Map<string, Row>;        // Stripe charges by id
   invoices: Map<string, Row>;       // Stripe invoices by id
-  cancels: string[];                // DELETE /subscriptions/:id calls
+  cancels: string[];                // successful DELETE /subscriptions/:id
+  cancelAttempts: string[];         // every DELETE attempt, incl. failures
+  refunds: Row[];                   // successful POST /refunds (by idempotency key)
+  paymentIntents: Map<string, Row>; // Stripe PaymentIntents by id
   failStripeGet: number | null;     // status to fail Stripe GETs with
   failDbGet: number | null;         // status to fail PostgREST GETs with
+  failCancel: number | null;        // status to fail subscription DELETEs
+  failRefund: number | null;        // status to fail POST /refunds
+  failHoldWrite: number | null;     // status to fail stripe_billing_holds POSTs
   impl: typeof fetch;
 }
 
@@ -135,7 +142,9 @@ function world(seedRow: Row | null = null): World {
     subs: new Map(seedRow ? [[String(seedRow.user_id), { ...seedRow }]] : []),
     holds: [], events: [],
     stripeSubs: new Map(), charges: new Map(), invoices: new Map(),
-    cancels: [], failStripeGet: null, failDbGet: null,
+    cancels: [], cancelAttempts: [], refunds: [], paymentIntents: new Map(),
+    failStripeGet: null, failDbGet: null,
+    failCancel: null, failRefund: null, failHoldWrite: null,
     impl: undefined as unknown as typeof fetch,
   };
   const json = (body: unknown, status = 200) =>
@@ -144,7 +153,10 @@ function world(seedRow: Row | null = null): World {
   w.impl = (async (input: string, init: RequestInit = {}) => {
     const url = new URL(String(input));
     const method = init.method ?? 'GET';
-    const body = init.body ? JSON.parse(String(init.body)) : null;
+    const rawBody = init.body ? String(init.body) : null;
+    const body = rawBody && rawBody.startsWith('{') || rawBody?.startsWith('[')
+      ? JSON.parse(rawBody)
+      : null;
 
     // --- Stripe API
     if (url.hostname === 'api.stripe.com') {
@@ -156,10 +168,46 @@ function world(seedRow: Row | null = null): World {
         return sub ? json(sub) : json({ error: {} }, 404);
       }
       if (resource === 'subscriptions' && method === 'DELETE') {
+        w.cancelAttempts.push(id);
+        if (w.failCancel) return json({ error: {} }, w.failCancel);
         w.cancels.push(id);
         const sub = w.stripeSubs.get(id);
         if (sub) sub.status = 'canceled';
         return json(sub ?? { id, status: 'canceled' });
+      }
+      if (resource === 'invoices' && method === 'GET' && !id) {
+        const subId = url.searchParams.get('subscription');
+        const rows = [...w.invoices.values()]
+          .filter((inv) => !subId || inv.subscription === subId);
+        return json({ data: rows });
+      }
+      if (resource === 'payment_intents' && method === 'GET') {
+        const intent = w.paymentIntents.get(id);
+        return intent ? json(intent) : json({ error: {} }, 404);
+      }
+      if (resource === 'refunds' && method === 'POST') {
+        if (w.failRefund) return json({ error: {} }, w.failRefund);
+        const form = new URLSearchParams(rawBody ?? '');
+        const headers = (init.headers ?? {}) as Record<string, string>;
+        const idempotencyKey = headers['Idempotency-Key'] ?? null;
+        const prior = w.refunds.find((r) => r.idempotency_key === idempotencyKey);
+        if (prior) return json(prior);
+        const chargeId = form.get('charge');
+        const amount = Number(form.get('amount') ?? 0);
+        const charge = chargeId ? w.charges.get(chargeId) : undefined;
+        if (charge && Number(charge.amount_refunded ?? 0) >= Number(charge.amount ?? 0)) {
+          return json({ error: { code: 'charge_already_refunded' } }, 400);
+        }
+        if (charge) charge.amount_refunded = Number(charge.amount_refunded ?? 0) + amount;
+        const refund: Row = {
+          id: `re_${w.refunds.length + 1}`, charge: chargeId,
+          payment_intent: form.get('payment_intent'), amount,
+          reason: form.get('reason'), idempotency_key: idempotencyKey,
+          metadata_duplicate: form.get('metadata[toby_duplicate_subscription]'),
+          metadata_kept: form.get('metadata[toby_kept_subscription]'),
+        };
+        w.refunds.push(refund);
+        return json(refund);
       }
       if (resource === 'charges' && method === 'GET') {
         const charge = w.charges.get(id);
@@ -196,6 +244,7 @@ function world(seedRow: Row | null = null): World {
       return json(rows.slice(0, 1));
     }
     if (table === 'stripe_billing_holds' && method === 'POST') {
+      if (w.failHoldWrite) return json({ message: 'boom' }, w.failHoldWrite);
       for (const row of body as Row[]) {
         const i = w.holds.findIndex((h) => h.event_id && h.event_id === row.event_id);
         if (i >= 0) w.holds[i] = { ...w.holds[i], ...row };
@@ -205,9 +254,11 @@ function world(seedRow: Row | null = null): World {
     }
     if (table === 'stripe_billing_holds' && method === 'PATCH') {
       const dispute = eqParam(url, 'stripe_dispute_id');
+      const subId = eqParam(url, 'stripe_subscription_id');
       const status = eqParam(url, 'status');
       for (const hold of w.holds) {
         if ((!dispute || hold.stripe_dispute_id === dispute) &&
+            (!subId || hold.stripe_subscription_id === subId) &&
             (!status || hold.status === status)) {
           Object.assign(hold, body);
         }
@@ -286,6 +337,38 @@ function seedPaid(w: World, chargeOverrides: Row = {}): void {
   w.invoices.set('in_1', { id: 'in_1', customer: 'cus_1', subscription: 'sub_1' });
 }
 
+/**
+ * Seed an active original (sub_original, older) plus an active duplicate
+ * (sub_duplicate, newer) with a paid $7.99 charge ch_duplicate on invoice
+ * in_duplicate, as Stripe shapes them. Stored row points at the original.
+ */
+function seedDuplicatePair(w: World, duplicateOverrides: Row = {}): void {
+  w.stripeSubs.set('sub_original', stripeSub({
+    id: 'sub_original', created: nowSec - 1000, latest_invoice: 'in_original',
+  }));
+  w.charges.set('ch_original', {
+    id: 'ch_original', customer: 'cus_1', invoice: 'in_original',
+    amount: 799, amount_refunded: 0, currency: 'usd',
+  });
+  w.invoices.set('in_original', {
+    id: 'in_original', customer: 'cus_1', subscription: 'sub_original',
+    charge: 'ch_original', amount_paid: 799, status: 'paid',
+  });
+  w.stripeSubs.set('sub_duplicate', stripeSub({
+    id: 'sub_duplicate', created: nowSec - 500, latest_invoice: 'in_duplicate',
+    ...duplicateOverrides,
+  }));
+  w.charges.set('ch_duplicate', {
+    id: 'ch_duplicate', customer: 'cus_1', invoice: 'in_duplicate',
+    amount: 799, amount_refunded: 0, currency: 'usd',
+  });
+  w.invoices.set('in_duplicate', {
+    id: 'in_duplicate', customer: 'cus_1', subscription: 'sub_duplicate',
+    charge: 'ch_duplicate', amount_paid: 799, status: 'paid',
+  });
+}
+const originalRow: Row = { ...plusRow, stripe_subscription_id: 'sub_original' };
+
 async function main(): Promise<void> {
   // Unapproved price never grants Plus.
   {
@@ -351,6 +434,257 @@ async function main(): Promise<void> {
     check('duplicate subscription ignored', r.body.ignored === 'duplicate_subscription', JSON.stringify(r.body));
     check('duplicate writes nothing', w.subs.get(userId)?.stripe_subscription_id === 'sub_original');
   }
+
+  // ---- Duplicate safeguard: second active approved subscription is
+  // auto-cancelled + refunded, original kept, hold/log recorded.
+  {
+    const w = world(originalRow);
+    seedDuplicatePair(w);
+    const rowBefore = JSON.stringify(w.subs.get(userId));
+    const body = evt('customer.subscription.created',
+      stripeSub({ id: 'sub_duplicate', created: nowSec - 500 }),
+      { id: 'evt_duplicate_1' });
+    const r = await send(w, body);
+    check('duplicate auto-cancelled and refunded',
+      r.status === 200 &&
+      r.body.action === 'duplicate_subscription_cancelled_refunded' &&
+      r.body.kept_subscription === 'sub_original' &&
+      r.body.cancelled_subscription === 'sub_duplicate' &&
+      r.body.refunded_cents === 799, JSON.stringify(r.body));
+    check('only the duplicate is cancelled in Stripe',
+      JSON.stringify(w.cancels) === JSON.stringify(['sub_duplicate']) &&
+      w.stripeSubs.get('sub_original')?.status === 'active');
+    check('duplicate charge refunded in full once, reason duplicate',
+      w.refunds.length === 1 && w.refunds[0].charge === 'ch_duplicate' &&
+      w.refunds[0].amount === 799 && w.refunds[0].reason === 'duplicate' &&
+      w.charges.get('ch_duplicate')?.amount_refunded === 799 &&
+      w.charges.get('ch_original')?.amount_refunded === 0);
+    check('refund carries deterministic idempotency key',
+      String(w.refunds[0].idempotency_key).startsWith(
+        'toby-duplicate-refund-sub_duplicate-ch_duplicate-'));
+    check('original row untouched by duplicate remediation',
+      JSON.stringify(w.subs.get(userId)) === rowBefore);
+    check('duplicate hold recorded active with charge and amount',
+      w.holds.length === 1 && w.holds[0].status === 'active' &&
+      w.holds[0].reason === 'refund' &&
+      w.holds[0].stripe_subscription_id === 'sub_duplicate' &&
+      w.holds[0].stripe_charge_id === 'ch_duplicate' &&
+      w.holds[0].amount_cents === 799);
+    check('duplicate event logged with remediation outcome',
+      w.events.some((e) => e.event_id === 'evt_duplicate_1' &&
+        e.outcome === 'duplicate_subscription_cancelled_refunded'));
+
+    // Exact replay: deduped, no second cancel/refund.
+    const replay = await send(w, body);
+    check('duplicate replay deduped without second refund',
+      replay.body.ignored === 'duplicate_event' &&
+      w.refunds.length === 1 && w.cancels.length === 1);
+    // Fresh event id for the now-cancelled duplicate: idempotent completion
+    // via the pending hold, still no second cancel/refund/hold.
+    const again = await send(w, evt('customer.subscription.updated',
+      stripeSub({ id: 'sub_duplicate', status: 'canceled' }),
+      { created: nowSec + 10 }));
+    check('duplicate re-delivery completes idempotently',
+      again.body.action === 'duplicate_subscription_cancelled_refunded' &&
+      again.body.refunded_cents === 0 &&
+      again.body.total_refunded_cents === 799 &&
+      w.refunds.length === 1 && w.cancels.length === 1 && w.holds.length === 1,
+      JSON.stringify(again.body));
+    // The refund's own charge.refunded event cannot downgrade the keeper.
+    const refundEvent = await send(w, evt('charge.refunded', {
+      id: 'ch_duplicate', customer: 'cus_1', invoice: 'in_duplicate',
+      amount: 799, amount_refunded: 799, currency: 'usd',
+    }, { created: nowSec + 20 }));
+    check('duplicate refund event leaves keeper plus intact',
+      refundEvent.body.ignored === 'charge_for_other_subscription' &&
+      w.subs.get(userId)?.plan === 'plus' &&
+      w.subs.get(userId)?.stripe_subscription_id === 'sub_original',
+      JSON.stringify(refundEvent.body));
+  }
+  // Annual duplicate refunds the annual amount.
+  {
+    const w = world(originalRow);
+    seedDuplicatePair(w, { items: { data: [{ quantity: 1, price: annual }] } });
+    w.charges.set('ch_duplicate', {
+      id: 'ch_duplicate', customer: 'cus_1', invoice: 'in_duplicate',
+      amount: 5999, amount_refunded: 0, currency: 'usd',
+    });
+    const dupInvoice = w.invoices.get('in_duplicate');
+    if (dupInvoice) dupInvoice.amount_paid = 5999;
+    const r = await send(w, evt('customer.subscription.created',
+      stripeSub({ id: 'sub_duplicate' })));
+    check('annual duplicate refunded 5999',
+      r.body.refunded_cents === 5999 && w.refunds[0]?.amount === 5999,
+      JSON.stringify(r.body));
+  }
+  // Unapproved-price duplicate is never auto-refunded.
+  {
+    const w = world(originalRow);
+    seedDuplicatePair(w, {
+      items: { data: [{ quantity: 1, price: { ...monthly, unit_amount: 100 } }] },
+    });
+    const r = await send(w, evt('customer.subscription.created',
+      stripeSub({ id: 'sub_duplicate' })));
+    check('unapproved duplicate ignored without cancel or refund',
+      r.body.ignored === 'duplicate_subscription' &&
+      w.cancels.length === 0 && w.refunds.length === 0 && w.holds.length === 0,
+      JSON.stringify(r.body));
+  }
+  // Refund failure: retryable 500, event unrecorded, hold pending; retry
+  // completes the refund exactly once and does not re-cancel.
+  {
+    const w = world(originalRow);
+    seedDuplicatePair(w);
+    w.failRefund = 500;
+    const body = evt('customer.subscription.created',
+      stripeSub({ id: 'sub_duplicate' }), { id: 'evt_duplicate_refund_fail' });
+    const failed = await send(w, body);
+    check('duplicate refund failure returns retryable 500',
+      failed.status === 500 && w.events.length === 0 &&
+      w.holds.length === 1 && w.cancels.length === 1 && w.refunds.length === 0,
+      JSON.stringify(failed.body));
+    w.failRefund = null;
+    const retried = await send(w, body);
+    check('duplicate refund retry succeeds exactly once',
+      retried.body.action === 'duplicate_subscription_cancelled_refunded' &&
+      retried.body.refunded_cents === 799 &&
+      w.refunds.length === 1 && w.cancels.length === 1 &&
+      w.cancelAttempts.length === 1 && w.holds.length === 1,
+      JSON.stringify(retried.body));
+  }
+  // Cancel failure: 500 before any refund; retry cancels then refunds once.
+  {
+    const w = world(originalRow);
+    seedDuplicatePair(w);
+    w.failCancel = 502;
+    const body = evt('customer.subscription.created',
+      stripeSub({ id: 'sub_duplicate' }), { id: 'evt_duplicate_cancel_fail' });
+    const failed = await send(w, body);
+    check('duplicate cancel failure returns 500 without refunding',
+      failed.status === 500 && w.events.length === 0 &&
+      w.refunds.length === 0 && w.cancels.length === 0,
+      JSON.stringify(failed.body));
+    w.failCancel = null;
+    const retried = await send(w, body);
+    check('duplicate cancel retry then refunds exactly once',
+      retried.body.refunded_cents === 799 &&
+      JSON.stringify(w.cancels) === JSON.stringify(['sub_duplicate']) &&
+      w.refunds.length === 1 && w.holds.length === 1,
+      JSON.stringify(retried.body));
+  }
+  // DB failure writing the hold: 500 before any Stripe mutation; retry works.
+  {
+    const w = world(originalRow);
+    seedDuplicatePair(w);
+    w.failHoldWrite = 503;
+    const body = evt('customer.subscription.created',
+      stripeSub({ id: 'sub_duplicate' }), { id: 'evt_duplicate_db_fail' });
+    const failed = await send(w, body);
+    check('duplicate hold DB failure returns 500 with no Stripe mutation',
+      failed.status === 500 && w.events.length === 0 &&
+      w.cancelAttempts.length === 0 && w.refunds.length === 0,
+      JSON.stringify(failed.body));
+    w.failHoldWrite = null;
+    const retried = await send(w, body);
+    check('duplicate DB-failure retry succeeds exactly once',
+      retried.body.refunded_cents === 799 &&
+      w.cancels.length === 1 && w.refunds.length === 1 && w.holds.length === 1,
+      JSON.stringify(retried.body));
+  }
+  // Stripe re-read failure for the original: retryable, nothing mutated.
+  {
+    const w = world(originalRow);
+    seedDuplicatePair(w);
+    // Duplicate re-read succeeds, original re-read then fails: fail all GETs
+    // after seeding by pointing the duplicate payload at fresh state is not
+    // possible, so instead remove the original from Stripe (404 handled as
+    // gone) is covered below; here a hard GET failure must 500.
+    w.failStripeGet = 500;
+    const r = await send(w, evt('customer.subscription.created',
+      stripeSub({ id: 'sub_duplicate' })));
+    check('duplicate stripe failure returns 500 with no mutation',
+      r.status === 500 && w.cancels.length === 0 && w.refunds.length === 0,
+      JSON.stringify(r.body));
+  }
+  // Out-of-order delivery: stored subscription is the NEWER duplicate, the
+  // incoming older one is the original to keep.
+  {
+    const w = world({ ...plusRow, stripe_subscription_id: 'sub_newer' });
+    w.stripeSubs.set('sub_newer', stripeSub({
+      id: 'sub_newer', created: nowSec - 500, latest_invoice: 'in_newer',
+    }));
+    w.charges.set('ch_newer', {
+      id: 'ch_newer', customer: 'cus_1', invoice: 'in_newer',
+      amount: 799, amount_refunded: 0, currency: 'usd',
+    });
+    w.invoices.set('in_newer', {
+      id: 'in_newer', customer: 'cus_1', subscription: 'sub_newer',
+      charge: 'ch_newer', amount_paid: 799, status: 'paid',
+    });
+    w.stripeSubs.set('sub_older', stripeSub({
+      id: 'sub_older', created: nowSec - 1000, latest_invoice: 'in_older',
+    }));
+    const r = await send(w, evt('customer.subscription.created',
+      stripeSub({ id: 'sub_older', created: nowSec - 1000 })));
+    check('out-of-order duplicate cancels newest, keeps older original',
+      r.body.kept_subscription === 'sub_older' &&
+      r.body.cancelled_subscription === 'sub_newer' &&
+      JSON.stringify(w.cancels) === JSON.stringify(['sub_newer']) &&
+      w.refunds.length === 1 && w.refunds[0].charge === 'ch_newer' &&
+      w.subs.get(userId)?.stripe_subscription_id === 'sub_older' &&
+      w.subs.get(userId)?.plan === 'plus',
+      JSON.stringify(r.body));
+  }
+  // Stored original already cancelled in Stripe (stale row): the incoming
+  // subscription is a legitimate resubscribe, not a duplicate to refund.
+  {
+    const w = world(originalRow);
+    seedDuplicatePair(w);
+    const original = w.stripeSubs.get('sub_original');
+    if (original) original.status = 'canceled';
+    const r = await send(w, evt('customer.subscription.created',
+      stripeSub({ id: 'sub_duplicate' })));
+    check('stale-cancelled original lets resubscribe through unrefunded',
+      r.body.plan === 'plus' && w.cancels.length === 0 && w.refunds.length === 0 &&
+      w.subs.get(userId)?.stripe_subscription_id === 'sub_duplicate',
+      JSON.stringify(r.body));
+  }
+  // PaymentIntent-only invoice linkage still resolves and refunds the charge.
+  {
+    const w = world(originalRow);
+    seedDuplicatePair(w);
+    w.invoices.set('in_duplicate', {
+      id: 'in_duplicate', customer: 'cus_1', subscription: 'sub_duplicate',
+      payment_intent: 'pi_duplicate', amount_paid: 799, status: 'paid',
+    });
+    w.paymentIntents.set('pi_duplicate', {
+      id: 'pi_duplicate', status: 'succeeded', amount_received: 799,
+      currency: 'usd', latest_charge: 'ch_duplicate',
+    });
+    const r = await send(w, evt('customer.subscription.created',
+      stripeSub({ id: 'sub_duplicate' })));
+    check('payment-intent-linked duplicate charge refunded',
+      r.body.refunded_cents === 799 && w.refunds[0]?.charge === 'ch_duplicate',
+      JSON.stringify(r.body));
+  }
+  // Duplicate with nothing paid yet: cancel only, no refund.
+  {
+    const w = world(originalRow);
+    seedDuplicatePair(w);
+    w.invoices.set('in_duplicate', {
+      id: 'in_duplicate', customer: 'cus_1', subscription: 'sub_duplicate',
+      amount_paid: 0, status: 'open',
+    });
+    const r = await send(w, evt('customer.subscription.created',
+      stripeSub({ id: 'sub_duplicate' })));
+    check('unpaid duplicate cancelled without refund',
+      r.body.action === 'duplicate_subscription_cancelled_refunded' &&
+      r.body.refunded_cents === 0 &&
+      JSON.stringify(w.cancels) === JSON.stringify(['sub_duplicate']) &&
+      w.refunds.length === 0,
+      JSON.stringify(r.body));
+  }
+
   // Linkage: metadata naming another user cannot steal a stored subscription.
   {
     const w = world(plusRow);
@@ -600,6 +934,11 @@ async function main(): Promise<void> {
     billingDocs.includes('charge.refunded') &&
     billingDocs.includes('charge.dispute.created') &&
     billingDocs.includes('charge.dispute.closed'));
+  check('docs describe duplicate auto-cancel and refund safeguard',
+    billingDocs.includes('Duplicate-subscription safeguard') &&
+    billingDocs.includes('reason `duplicate`'));
+  check('webhook entrypoint documents duplicate safeguard',
+    webhookIndex.includes('auto-cancelled and its paid charge refunded'));
   check('docs warn test-mode flag is test-project only',
     billingDocs.includes('STRIPE_ALLOW_TEST_MODE_EVENTS') &&
     billingDocs.includes('Never set that flag in production'));
