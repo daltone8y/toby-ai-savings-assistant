@@ -77,23 +77,58 @@ export function haversineMiles(a: GeoPoint, b: GeoPoint): number {
   return 2 * EARTH_RADIUS_MILES * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
+/** Distances under a tenth of a mile are centroid artifacts, not real
+ * distances (v38 showed IHOP "0.0 miles away" from a same-ZIP centroid).
+ * They are suppressed entirely rather than displayed. */
+export function isDisplayableDistance(miles: number): boolean {
+  return Number.isFinite(miles) && miles >= 0.1;
+}
+
 /** "3.4 miles away" style precision without pretending to be survey-grade. */
 export function formatMiles(miles: number): string {
-  if (!Number.isFinite(miles) || miles < 0) return "";
+  if (!isDisplayableDistance(miles)) return "";
   return miles < 10 ? miles.toFixed(1) : String(Math.round(miles));
 }
 
 const STREET_SUFFIX =
   "Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Way|Parkway|Pkwy|Court|Ct|Place|Pl|Highway|Hwy|Square|Terrace|Ter|Circle|Cir|Trail|Trl";
 
+const VALID_STATE_ABBRS = new Set(Object.values(STATE_NAMES));
+
+export function isValidState(value: string): boolean {
+  const cleaned = value.trim();
+  return VALID_STATE_ABBRS.has(cleaned.toUpperCase()) || cleaned.toLowerCase() in STATE_NAMES;
+}
+
+const STATE_ALT = [
+  ...Object.keys(STATE_NAMES).map((name) => name.replace(/\s+/g, "\\s+")),
+  ...VALID_STATE_ABBRS,
+].join("|");
+
+// The state must be a real state and the city must not be a street suffix:
+// the old loose pattern parsed "2615 SW 19th Ave Rd., Ocala, FL" as city
+// "Rd.", state "OC" (slicing "Ocala"), mislabelling a local Applebee's as
+// outside-area. A second suffix in the street line ("Ave Rd") is consumed
+// as part of the line, and every candidate match is validated in turn.
 const ADDRESS_RE = new RegExp(
-  `(\\d{1,6}\\s+[A-Za-z0-9][A-Za-z0-9.'\\- ]{1,40}?\\b(?:${STREET_SUFFIX})\\.?)` +
-    "[,\\s]+(?:in\\s+)?([A-Za-z][A-Za-z .'\\-]{1,28}?),\\s*([A-Za-z]{2}|[A-Za-z ]{4,20}?)\\b(?:\\s+(\\d{5})(?:-\\d{4})?)?",
-  "i",
+  `(\\d{1,6}\\s+[A-Za-z0-9][A-Za-z0-9.'\\- ]{1,40}?\\b(?:${STREET_SUFFIX})\\.?(?:,?\\s+(?:${STREET_SUFFIX})\\.?)?)` +
+    `[,\\s]+(?:in\\s+)?([A-Za-z][A-Za-z .'\\-]{1,28}?),\\s*(${STATE_ALT})\\b(?:\\s+(\\d{5})(?:-\\d{4})?)?`,
+  "gi",
 );
 
-const CITY_STATE_RE =
-  /([A-Za-z][A-Za-z .'\-]{1,28}),\s*([A-Za-z]{2})\s+(\d{5})(?:-\d{4})?\b/;
+const CITY_STATE_RE = new RegExp(
+  `([A-Za-z][A-Za-z .'\\-]{1,28}),\\s*(${[...VALID_STATE_ABBRS].join("|")})\\s+(\\d{5})(?:-\\d{4})?\\b`,
+  "g",
+);
+
+const STREET_SUFFIX_WORDS = new Set(
+  STREET_SUFFIX.toLowerCase().split("|"),
+);
+
+function validCity(city: string): boolean {
+  const cleaned = city.replace(/\s+/g, " ").trim().replace(/\.$/, "");
+  return cleaned.length >= 2 && !STREET_SUFFIX_WORDS.has(cleaned.toLowerCase());
+}
 
 /**
  * Pull a US address out of free text (Tavily snippets). Returns null when the
@@ -101,21 +136,20 @@ const CITY_STATE_RE =
  */
 export function extractAddress(content: string): ParsedAddress | null {
   if (!content) return null;
-  const street = ADDRESS_RE.exec(content);
-  if (street) {
+  for (const street of content.matchAll(ADDRESS_RE)) {
     const line = street[1].replace(/\s+/g, " ").trim();
     const city = street[2].replace(/\s+/g, " ").trim();
+    if (!validCity(city) || !isValidState(street[3])) continue;
     const state = normalizeState(street[3]);
-    const zip = street[4];
-    if (line.length >= 6 && city.length >= 2 && state.length === 2) {
-      return { line, city, state, zip };
+    if (line.length >= 6 && VALID_STATE_ABBRS.has(state)) {
+      return { line, city, state, zip: street[4] };
     }
   }
-  const loose = CITY_STATE_RE.exec(content);
-  if (loose) {
+  for (const loose of content.matchAll(CITY_STATE_RE)) {
     const city = loose[1].replace(/\s+/g, " ").trim();
+    if (!validCity(city)) continue;
     const state = normalizeState(loose[2]);
-    if (city.length >= 2 && state.length === 2) {
+    if (VALID_STATE_ABBRS.has(state)) {
       return { city, state, zip: loose[3] };
     }
   }
@@ -245,10 +279,11 @@ export async function geocodeAddress(
         `?address=${encodeURIComponent(query)}&benchmark=Public_AR_Current&format=json`,
       deps,
     );
-    const point = parseCensusAddress(data);
-    if (point) return point;
-    if (address.zip) return geocodeZip(address.zip, deps);
-    return null;
+    // No ZIP-centroid fallback for a street address: that fabricates a point
+    // at the ZIP centre and produced fake "0.0 miles away" distances when
+    // the user shared that ZIP. Unknown is honest; the caller keeps the
+    // local label from the city match without inventing mileage.
+    return parseCensusAddress(data);
   });
 }
 

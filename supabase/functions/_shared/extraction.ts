@@ -35,6 +35,8 @@ interface ResolvedDate {
   hadYear: boolean;
 }
 
+const DAYS_IN_MONTH = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
 function resolveCalendarDate(
   month: number,
   day: number,
@@ -42,7 +44,7 @@ function resolveCalendarDate(
   now: Date,
 ): ResolvedDate | null {
   if (month < 0 || month > 11) return null;
-  if (!Number.isInteger(day) || day < 1 || day > 31) return null;
+  if (!Number.isInteger(day) || day < 1 || day > DAYS_IN_MONTH[month]) return null;
 
   if (yearRaw) {
     const year = normalizeYear(yearRaw);
@@ -93,15 +95,21 @@ export function extractExpirationDate(
   ];
 
   for (const pattern of namedPatterns) {
-    const match = content.match(pattern);
-    if (!match) continue;
-    const resolved = resolveCalendarDate(
-      monthIndex(match[1]),
-      Number.parseInt(match[2], 10),
-      match[3],
-      now,
-    );
-    return formatResolvedDate(match[0], resolved, now);
+    // Every candidate is validated: a weekday is not a month, so
+    // "through Friday 11" (v38 listicle garbage) is rejected and the search
+    // continues for a real date instead of returning the raw phrase.
+    for (const match of content.matchAll(new RegExp(pattern.source, "gi"))) {
+      const month = monthIndex(match[1]);
+      if (month < 0) continue;
+      const resolved = resolveCalendarDate(
+        month,
+        Number.parseInt(match[2], 10),
+        match[3],
+        now,
+      );
+      if (!resolved) continue;
+      return formatResolvedDate(match[0], resolved, now);
+    }
   }
 
   const numericPattern = new RegExp(
@@ -110,8 +118,10 @@ export function extractExpirationDate(
   );
   const numericStandalone = /(\d{1,2}\/\d{1,2}\/\d{2,4})\s*(?:expiration|expiry|valid\s+until)/i;
 
-  const numeric = content.match(numericPattern) || content.match(numericStandalone);
-  if (numeric) {
+  for (const numeric of [
+    ...content.matchAll(new RegExp(numericPattern.source, "gi")),
+    ...content.matchAll(new RegExp(numericStandalone.source, "gi")),
+  ]) {
     const parts = numeric[1].split("/").map((p) => p.trim());
     const resolved = resolveCalendarDate(
       Number.parseInt(parts[0], 10) - 1,
@@ -119,6 +129,7 @@ export function extractExpirationDate(
       parts[2],
       now,
     );
+    if (!resolved) continue;
     return formatResolvedDate(numeric[0], resolved, now);
   }
 
@@ -148,6 +159,20 @@ export function extractSavings(content: string): {
   if (distinctExplicit.length > 1) {
     return {
       note: "This page lists several different offers — Toby could not confirm one savings amount for this result. Check the source for current details.",
+      confidence: "medium",
+    };
+  }
+
+  // Explicit bonus gift card ("FREE $30 bonus gift card with $100 in gift
+  // cards") is a real, stated amount — but only that bonus amount, never the
+  // purchase denomination, and only when the qualifying purchase is stated.
+  const bonusCards = [...content.matchAll(/(?:free\s+)?\$\s*(\d+(?:\.\d{1,2})?)\s*bonus\s+(?:gift\s+)?card/gi)]
+    .map((m) => toAmount(m[1])).filter((n) => Number.isFinite(n) && n > 0);
+  const distinctBonus = [...new Set(bonusCards)];
+  if (distinctBonus.length === 1 && /\b(buy|purchase|spend|with)\b[^.]{0,60}\$\s*\d+/i.test(content)) {
+    return {
+      amount: distinctBonus[0],
+      note: "Bonus gift card amount stated in the source with a qualifying purchase — check the source for terms and end date",
       confidence: "medium",
     };
   }

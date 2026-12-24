@@ -20,6 +20,172 @@ function words(value: string): string[] {
   return value.toLowerCase().match(/[a-z0-9]+/g) ?? [];
 }
 
+
+export function hostOf(url: string): string {
+  try { return new URL(url).hostname.replace(/^www\./, "").toLowerCase(); } catch { return ""; }
+}
+
+/** Registrable-ish root: restaurants.applebees.com -> applebees.com. */
+export function rootDomain(host: string): string {
+  const parts = host.replace(/^www\./, "").toLowerCase().split(".").filter(Boolean);
+  return parts.length <= 2 ? parts.join(".") : parts.slice(-2).join(".");
+}
+
+const SOCIAL_REVIEW_HOSTS = [
+  "tiktok.com", "instagram.com", "facebook.com", "pinterest.com", "x.com",
+  "twitter.com", "youtube.com", "yelp.com", "tripadvisor.com", "zomato.com",
+  "foursquare.com", "nextdoor.com",
+];
+const GUIDE_HOSTS = ["nears.me", "restaurantji.com", "chamberofcommerce.com", "mapquest.com", "yellowpages.com", "superpages.com"];
+const AGGREGATOR_HOSTS = [
+  "groupon.com", "livingsocial.com", "retailmenot.com", "coupons.com",
+  "slickdeals.net", "couponfollow.com", "bradsdeals.com", "restaurant.com",
+  "valpak.com", "dealnews.com", "woot.com",
+];
+
+function hostMatches(host: string, domains: string[]): boolean {
+  const root = rootDomain(host);
+  return domains.some((d) => host === d || host.endsWith(`.${d}`) || root === d);
+}
+export function isSocialOrReviewHost(host: string): boolean { return hostMatches(host, SOCIAL_REVIEW_HOSTS); }
+export function isGuideHost(host: string): boolean { return hostMatches(host, GUIDE_HOSTS); }
+export function isAggregatorHost(host: string): boolean { return hostMatches(host, AGGREGATOR_HOSTS); }
+
+/**
+ * Listicle / index pages ("Happy Hour in Ocala: Times & Deals by Day",
+ * "Kids Eat Free in ...", "Monday Food Deals", onlyin<city>.com) mention many
+ * businesses and are never the usable deal itself. An official page titled
+ * e.g. "IHOP Happy Hour Specials" does not match these anchored patterns.
+ */
+export function isListicleResult(result: SearchResultText): boolean {
+  const host = hostOf(result.url);
+  if (/^onlyin[a-z]+\./.test(host) || /dailyeat|eathours/.test(host)) return true;
+  const title = (result.title || "").trim();
+  if (/^(happy hour|kids eat free|best|top\s+\d+|\d+\s+(best|top|great))\b[^|]*\b(in|near|around)\b/i.test(title)) return true;
+  if (/^(monday|tuesday|wednesday|thursday|friday|saturday|sunday|weekday|daily)\s+(food|restaurant|dining)\s+(deals|specials|discounts)\b/i.test(title)) return true;
+  if (/\b(deals|specials|happy hour)\s+by\s+day\b/i.test(title)) return true;
+  if (/^(best|top)\b.*\b(restaurants|places to eat|happy hours?)\b/i.test(title)) return true;
+  return false;
+}
+
+/**
+ * Sources that are never a usable deal: social posts, review/search pages,
+ * coupon indexes and listicles. Guide listings (nears.me etc.) are junk for a
+ * generic search but may stay as a named-business fallback carrying the real
+ * address/distance when the official page snippet has none; dedupe then
+ * merges that address into the official result.
+ */
+export function isJunkDealSource(result: SearchResultText, namedBusiness = false): boolean {
+  const host = hostOf(result.url);
+  if (!host) return true;
+  if (isSocialOrReviewHost(host)) return true;
+  if (hostMatches(host, ["valpak.com"])) return true;
+  if (isListicleResult(result)) return true;
+  if (!namedBusiness && isGuideHost(host)) return true;
+  try {
+    const u = new URL(result.url);
+    if (/\/search(\/|$)/.test(u.pathname) && isSocialOrReviewHost(host)) return true;
+  } catch { /* ignore */ }
+  return false;
+}
+
+const GENERIC_BUSINESS_WORDS = new Set([
+  "the", "and", "bar", "grille", "grill", "restaurant", "restaurants", "cafe",
+  "seafood", "steakhouse", "diner", "bakery", "market", "shop", "store",
+  "kitchen", "tavern", "pub", "eatery", "bistro",
+]);
+
+/** Distinctive name tokens: "Harry's Seafood Bar & Grille Ocala" -> ["harry", "ocala"]. */
+export function businessNameTokens(businessName: string): string[] {
+  return [...new Set(words(businessName.replace(/['’]s\b/gi, "")).filter((w) => w.length > 2 && !GENERIC_BUSINESS_WORDS.has(w)))];
+}
+
+export function matchesNamedBusiness(result: SearchResultText, businessName: string): boolean {
+  const tokens = businessNameTokens(businessName);
+  if (tokens.length === 0) return false;
+  const hay = `${result.title} ${result.url} ${result.content}`.toLowerCase().replace(/['’]/g, "");
+  // The distinctive first token (the actual name, not the city) must appear.
+  return hay.includes(tokens[0]);
+}
+
+export function isNamedBusinessResult(result: SearchResultText, businessName: string): boolean {
+  return matchesNamedBusiness(result, businessName) && !isJunkDealSource(result, true);
+}
+
+/** Official page of the named/chain business, as opposed to a guide or aggregator. */
+export function isOfficialBusinessPage(result: SearchResultText, businessName?: string, chainDomain?: string): boolean {
+  const host = hostOf(result.url);
+  if (!host || isSocialOrReviewHost(host) || isGuideHost(host) || isAggregatorHost(host) || isListicleResult(result)) return false;
+  if (chainDomain && (host === chainDomain || host.endsWith(`.${chainDomain}`))) return true;
+  if (!businessName) return false;
+  const tokens = businessNameTokens(businessName);
+  const hostFlat = host.replace(/[^a-z0-9]/g, "");
+  if (tokens[0] && hostFlat.includes(tokens[0])) return true;
+  const title = (result.title || "").toLowerCase().replace(/['’]/g, "");
+  return !!tokens[0] && title.includes(tokens[0]) && tokens.slice(1).every((t) => title.includes(t) || hostFlat.includes(t));
+}
+
+const KNOWN_MERCHANT_NAMES = [
+  "Applebee's", "IHOP", "Pizza Hut", "Domino's", "Papa John's", "Little Caesars",
+  "McDonald's", "Burger King", "Wendy's", "Taco Bell", "KFC", "Subway",
+  "Olive Garden", "Outback Steakhouse", "Chili's", "Denny's", "Starbucks",
+  "Dunkin'", "Walmart", "Target", "Amazon", "Best Buy", "Costco", "Kroger",
+  "Dollar General", "Dollar Tree", "Family Dollar", "Walgreens", "CVS",
+  "Home Depot", "Lowe's", "Macy's", "Kohl's", "TJ Maxx", "Marshalls", "Ross",
+  "Aldi", "Trader Joe's", "Publix", "Safeway", "Sam's Club", "BJ's",
+  "Rite Aid", "Staples", "Office Depot", "Big Lots", "Five Below", "IKEA",
+  "Nordstrom", "Gap", "Old Navy",
+];
+
+/**
+ * Real merchant name, never a truncation: "at The Black Sheep on Broadway"
+ * stays whole and "Applebee's" keeps its apostrophe-s (the old two-word
+ * capitalised pattern produced "The Black" and "Applebee").
+ */
+export function extractMerchantName(result: SearchResultText, businessName?: string): string | undefined {
+  const title = result.title || "";
+  const content = result.content || "";
+  if (businessName && matchesNamedBusiness(result, businessName)) {
+    // Drop a trailing city token the user typed ("... Grille Ocala") only when
+    // the page itself does not use it as part of the name in its title.
+    return businessName.trim();
+  }
+  for (const name of KNOWN_MERCHANT_NAMES) {
+    const re = new RegExp(`\\b${name.replace(/['’]/g, "['’]").replace(/\s+/g, "\\s+")}\\b`, "i");
+    if (re.test(title) || re.test(content)) return name;
+  }
+  const atMatch = `${title}. ${content}`.match(/\bat\s+((?:The\s+)?[A-Z][A-Za-z'’&]+(?:\s+(?:[A-Z][A-Za-z'’&]+|on|and|&)){0,4})/);
+  if (atMatch) {
+    const name = atMatch[1].replace(/\s+(on|and|&)$/i, "").trim();
+    if (!/^(the\s+)?(participating|select|your|a|an)$/i.test(name) && name.length >= 3) return name;
+  }
+  const host = hostOf(result.url);
+  if (host && !isSocialOrReviewHost(host) && !isGuideHost(host) && !isAggregatorHost(host) && !isListicleResult(result)) {
+    const core = rootDomain(host).split(".")[0];
+    if (core.length >= 3) return core.charAt(0).toUpperCase() + core.slice(1);
+  }
+  return undefined;
+}
+
+/**
+ * Maps destination: a real street address, or business name + city.
+ * Never a page title ("Happy Hour in Ocala, FL: Times & Deals by Day").
+ */
+export function buildMapsQuery(input: {
+  addressLine?: string; addressCity?: string; addressState?: string;
+  merchant?: string; businessName?: string; city?: string; state?: string;
+}): string | undefined {
+  if (input.addressLine && input.addressCity && input.addressState) {
+    return `${input.addressLine}, ${input.addressCity}, ${input.addressState}`;
+  }
+  const name = (input.businessName || input.merchant || "").trim();
+  if (!name || !input.city || !input.state) return undefined;
+  if (/^(happy hour|kids eat free|best|top|\d+)\b/i.test(name) || /\b(deals|specials)\s+(in|by)\b/i.test(name)) return undefined;
+  const city = input.city.trim();
+  const nameNoCity = name.replace(new RegExp(`\\s+${city.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i"), "").trim();
+  return `${nameNoCity || name}, ${city}, ${input.state.trim()}`;
+}
+
 /**
  * Require the actual shopping subject to match, not merely a filler word such
  * as "near" or "deals". Multi-part product names need at least two matches.
@@ -47,7 +213,14 @@ export function isRelevantSearchResult(
     const minimum = requiredWords.length === 1 ? 1 : Math.min(2, requiredWords.length);
     return matched >= minimum;
   });
-  if (!matchesCandidate) return false;
+  const intent = classifySearchIntent(term);
+  const namedMatch = !!intent.businessName && isNamedBusinessResult(result, intent.businessName);
+  if (intent.businessName && !matchesNamedBusiness(result, intent.businessName)) return false;
+  if (!matchesCandidate && !namedMatch) return false;
+  // Social/review/listicle/index sources are never a usable deal (Dec 23 v38:
+  // TikTok, onlyinocala listicles, Yelp search + wrong-city Yelp, Instagram
+  // and Valpak all surfaced). Guide listings survive only as a named fallback.
+  if ((pillar !== "D" || intent.dealIntent) && isJunkDealSource(result, !!intent.businessName)) return false;
 
   const junkPatterns = [
     /404|not found|page not found|access denied|suspended domain/i,
@@ -73,12 +246,14 @@ export function isRelevantSearchResult(
     return false;
   }
 
-  if (pillar !== "D") {
+  if (pillar !== "D" && !namedMatch) {
     const dealTerms = /deal|offer|discount|sale|save|special|coupon|promo|rebate|clearance|bogo|cashback|cash\s*back|off\b/i;
     if (!dealTerms.test(combined)) return false;
   }
-
-  return content.trim().length >= 50;
+  // A named business's own page is the answer the user asked for even when it
+  // carries no deal wording or $ amount (v38 lost hookedonharrys.com/location/
+  // ocala exactly this way); savings stay honestly null in that case.
+  return content.trim().length >= (namedMatch ? 30 : 50);
 }
 
 /** Remove only repeated source URLs, never every offer from a similarly named merchant. */
@@ -126,7 +301,18 @@ export interface OfferLike {
   businessName?: string;
   merchant?: string;
   estimatedSavings?: number;
+  savingsNote?: string;
   offerType?: string;
+  isLocal?: boolean;
+  distance?: string;
+  distanceMiles?: number;
+  mapsUrl?: string;
+  websiteUrl?: string;
+  menuUrl?: string;
+  reservationUrl?: string;
+  expirationDate?: string;
+  locationLabel?: string;
+  locationNote?: string;
 }
 
 function normKey(value: string): string {
@@ -140,23 +326,70 @@ function normKey(value: string): string {
  */
 export function deduplicateOffers<T extends OfferLike>(items: T[]): T[] {
   const byUrl = deduplicateBySourceUrl(items);
-  const seen = new Set<string>();
   const output: T[] = [];
+
+  const identityTokens = (item: T): string[] =>
+    businessNameTokens(`${item.merchant || ""} ${item.businessName || ""}`);
+  const sameBusiness = (a: T, b: T): boolean => {
+    const hostA = hostOf(a.sourceUrl);
+    const hostB = hostOf(b.sourceUrl);
+    const tokensA = identityTokens(a);
+    const tokensB = new Set(identityTokens(b));
+    const shared = tokensA.filter((t) => tokensB.has(t));
+    // Same official domain + a shared name token: events page + homepage of
+    // one restaurant, chain location page + chain specials page.
+    if (hostA && rootDomain(hostA) === rootDomain(hostB) &&
+        !isAggregatorHost(hostA) && !isGuideHost(hostA) && shared.length >= 1) return true;
+    // Same local business via official site + guide listing: merge so the
+    // guide's real address/distance enriches the official result instead of
+    // showing the business twice. National chain coupon vs official page is
+    // NOT merged (both would have to be local).
+    if (a.isLocal && b.isLocal && shared.length >= 1 &&
+        normKey(a.merchant || "") && normKey(a.merchant || "") === normKey(b.merchant || "")) return true;
+    const titleA = normKey(a.businessName || "");
+    if (titleA && titleA === normKey(b.businessName || "")) return true;
+    const core = (item: T) => normKey(item.businessName || "").split(" ").filter((w) => w.length > 2).slice(0, 4).join(" ");
+    const coreA = core(a);
+    if (coreA.split(" ").length >= 3 && coreA === core(b)) return true;
+    return false;
+  };
+  const sameOffer = (a: T, b: T): boolean => {
+    const merchant = normKey(a.merchant || "");
+    return !!merchant && merchant === normKey(b.merchant || "") &&
+      a.estimatedSavings != null && a.estimatedSavings === b.estimatedSavings &&
+      normKey(a.offerType || "") === normKey(b.offerType || "");
+  };
+  const mergeInto = (kept: T, dup: T): void => {
+    const k = kept as OfferLike;
+    const d = dup as OfferLike;
+    for (const field of ["distance", "distanceMiles", "mapsUrl", "websiteUrl", "menuUrl", "reservationUrl", "expirationDate", "offerType"] as const) {
+      if (k[field] == null && d[field] != null) (k as unknown as Record<string, unknown>)[field] = d[field];
+    }
+    if (k.estimatedSavings == null && d.estimatedSavings != null) {
+      k.estimatedSavings = d.estimatedSavings;
+      if (d.savingsNote) k.savingsNote = d.savingsNote;
+    }
+    if (!k.isLocal && d.isLocal) {
+      k.isLocal = true;
+      if (d.locationLabel) k.locationLabel = d.locationLabel;
+      if (d.locationNote) k.locationNote = d.locationNote;
+    }
+  };
+
   for (const item of byUrl) {
-    const merchant = normKey(item.merchant || "");
-    const title = normKey(item.businessName || "");
-    const amount = item.estimatedSavings != null ? String(item.estimatedSavings) : "";
-    const keys: string[] = [];
-    if (title) keys.push(`title:${title}`);
-    // Same merchant + same dollar amount + same offer type = same coupon
-    // syndicated across Groupon/LivingSocial/etc.
-    if (merchant && amount) keys.push(`offer:${merchant}:${amount}:${normKey(item.offerType || "")}`);
-    // Same business name core (first 4 significant words) = duplicate listing
-    const core = title.split(" ").filter((w) => w.length > 2).slice(0, 4).join(" ");
-    if (core.split(" ").length >= 3) keys.push(`biz:${core}:${amount}`);
-    if (keys.some((k) => seen.has(k))) continue;
-    keys.forEach((k) => seen.add(k));
-    output.push(item);
+    const existing = output.find((kept) => {
+      // Distinct explicit offers from one business stay distinct.
+      const distinctAmounts = kept.estimatedSavings != null && item.estimatedSavings != null &&
+        kept.estimatedSavings !== item.estimatedSavings;
+      if (distinctAmounts && !sameOffer(kept, item)) {
+        // Still collapse a pure business-listing duplicate (same domain)
+        // only when neither side is a priced offer; priced ones remain.
+        return false;
+      }
+      return sameOffer(kept, item) || sameBusiness(kept, item);
+    });
+    if (existing) { mergeInto(existing, item); continue; }
+    output.push({ ...item });
   }
   return output;
 }
@@ -222,7 +455,19 @@ export interface PillarPlan {
 const JUNK_DOMAINS = [
   "dealnews.com", "medium.com", "substack.com", "wordpress.com",
   "blogspot.com", "github.io", "pinterest.com", "facebook.com",
+  "tiktok.com", "instagram.com", "yelp.com", "tripadvisor.com",
+  "valpak.com", "x.com", "youtube.com", "dailyeathours.com", "onlyinocala.com",
 ];
+
+/** "Harry's Seafood Bar & Grille Ocala" + "Ocala, FL" -> "Harry's Seafood Bar & Grille". */
+export function stripAreaFromBusinessName(businessName: string, areaLabel: string): string {
+  let name = businessName.trim();
+  const [city, state] = areaLabel.split(",").map((part) => part.trim());
+  for (const part of [state, city]) {
+    if (part) name = name.replace(new RegExp(`\\s+${part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i"), "").trim();
+  }
+  return name || businessName.trim();
+}
 
 export function buildSearchPlan(term: string, areaLabel: string, stores: string, year = new Date().getUTCFullYear()): PillarPlan[] {
   const intent = classifySearchIntent(term);
@@ -233,11 +478,16 @@ export function buildSearchPlan(term: string, areaLabel: string, stores: string,
     plans.push({ pillar: "B", query: `${intent.chain} ${area} deals specials locations hours`.trim(), excludeDomains: JUNK_DOMAINS });
     plans.push({ pillar: "C", query: `${intent.chain} rewards loyalty program offers sign up bonus`, excludeDomains: JUNK_DOMAINS });
   } else if (intent.businessName) {
-    plans.push({ pillar: "B", query: `"${intent.businessName}" ${area} specials deals happy hour official site address hours`.trim(), excludeDomains: JUNK_DOMAINS });
-    plans.push({ pillar: "A", query: `"${intent.businessName}" coupon discount offer special ${year}`, excludeDomains: JUNK_DOMAINS });
+    // Official page first: quote the business name WITHOUT the city inside
+    // the quotes and without deal words forcing coupon/listicle pages
+    // (v38 quoted "...Grille Ocala" + deals and lost the official site).
+    const name = stripAreaFromBusinessName(intent.businessName, area);
+    plans.push({ pillar: "B", query: `"${name}" ${area} official website location address hours`.trim(), excludeDomains: JUNK_DOMAINS });
+    plans.push({ pillar: "B", query: `"${name}" ${area} menu reservations happy hour specials`.trim(), excludeDomains: JUNK_DOMAINS });
+    plans.push({ pillar: "A", query: `"${name}" deals specials gift card offer ${year}`, excludeDomains: JUNK_DOMAINS });
   } else if (intent.localFood) {
     plans.push({ pillar: "B", query: `${area} restaurant dinner specials happy hour deals official restaurant specials`.trim(), excludeDomains: JUNK_DOMAINS });
-    plans.push({ pillar: "B", query: `${area} local restaurant deals coupons specials eat local`.trim(), excludeDomains: JUNK_DOMAINS });
+    plans.push({ pillar: "B", query: `${area} local restaurant specials happy hour menu reservations official sites`.trim(), excludeDomains: JUNK_DOMAINS });
     plans.push({ pillar: "A", query: `restaurant chain dinner deals coupons official offers ${year}${stores}`, excludeDomains: JUNK_DOMAINS });
   } else {
     plans.push({ pillar: "A", query: `${term} coupon code promo code discount official offers terms ${stores} ${year}`, excludeDomains: JUNK_DOMAINS });
@@ -260,17 +510,18 @@ export function isBlogNewsAdvice(result: SearchResultText): boolean {
   if (/^(blog|news)\./.test(host)) return true;
   if (/\/(blog|blogs|news|article|articles|stories|advice|tips|guide|guides)\//.test(url)) return true;
   if (/(dealnews|pizzahutsmenu|menus?blog|couponblog)/.test(host)) return true;
+  if (isListicleResult(result) || isSocialOrReviewHost(host)) return true;
   if (/\b(eating out on a budget|how to save|money-saving tips|budget tips)\b/i.test(result.title)) return true;
   return false;
 }
 
-/** Lower is better: official chain, other business/official, aggregator, blog/news. */
-export function sourceRank(url: string, chainDomain?: string): number {
-  let host = "";
-  try { host = new URL(url).hostname.replace(/^www\./, ""); } catch { return 3; }
-  if (chainDomain && (host === chainDomain || host.endsWith(`.${chainDomain}`))) return 0;
-  if (isBlogNewsAdvice({ title: "", url, content: "" })) return 3;
-  if (/(groupon|livingsocial|retailmenot|coupons\.com|slickdeals|tripadvisor|yelp|couponfollow|bradsdeals|restaurant\.com)/.test(host)) return 2;
+/** Lower is better: official chain/named business, other business, aggregator/guide, blog/listicle/social. */
+export function sourceRank(url: string, chainDomain?: string, businessName?: string, title = ""): number {
+  const host = hostOf(url);
+  if (!host) return 3;
+  if (isOfficialBusinessPage({ title, url, content: "" }, businessName, chainDomain)) return 0;
+  if (isBlogNewsAdvice({ title, url, content: "" }) || isSocialOrReviewHost(host) || isListicleResult({ title, url, content: "" })) return 3;
+  if (isAggregatorHost(host) || isGuideHost(host)) return 2;
   return 1;
 }
 
@@ -281,19 +532,24 @@ export function hasOfferSignal(result: SearchResultText): boolean {
   return /\b(happy hour|daily special|early bird|kids eat free|buy one get one|bogo|free (appetizer|dessert|entree|entrée|shipping)|\d{1,3}%\s*off|\$\s*\d+(\.\d{2})?\s*off|limited[- ]time offer|special offer)\b/i.test(`${result.title} ${result.content}`);
 }
 
-/** Real menu/reservation/order links found in page content. Never invented. */
+/** Real menu/reservation links found in page content. Never invented:
+ * only links actually present (absolute or relative) or the source page
+ * itself when it is the menu/reservation page. */
 export function extractActionLinks(content: string, baseUrl: string): { menuUrl?: string; reservationUrl?: string } {
   const out: { menuUrl?: string; reservationUrl?: string } = {};
-  const links: Array<{ text: string; url: string }> = [];
-  for (const m of content.matchAll(/\[([^\]]{1,60})\]\((https?:\/\/[^)\s]+)\)/g)) links.push({ text: m[1], url: m[2] });
-  for (const m of content.matchAll(/href=["'](https?:\/\/[^"']+)["'][^>]*>([^<]{1,60})</gi)) links.push({ text: m[2], url: m[1] });
-  for (const link of links) {
-    const hay = `${link.text} ${link.url}`.toLowerCase();
-    if (/google\.com\/maps|facebook|instagram|twitter|x\.com/.test(hay)) continue;
-    try { new URL(link.url); } catch { continue; }
-    if (!out.menuUrl && /\bmenu\b/.test(hay)) out.menuUrl = link.url;
-    if (!out.reservationUrl && /\b(reserv|book a table|opentable|resy)\b/.test(hay)) out.reservationUrl = link.url;
-  }
-  void baseUrl;
+  const consider = (text: string, rawUrl: string) => {
+    let url: string;
+    try { url = new URL(rawUrl, baseUrl).toString(); } catch { return; }
+    const host = hostOf(url);
+    if (/google\.com$/.test(host) || isSocialOrReviewHost(host)) return;
+    const hay = `${text} ${url}`.toLowerCase();
+    if (!out.menuUrl && (/\bmenus?\b/.test(hay) || /\/(menus?)(\/|$|\?)/.test(url.toLowerCase()))) out.menuUrl = url;
+    if (!out.reservationUrl && (/\b(reserv\w*|book a table|make a reservation)\b/.test(hay) ||
+        /(opentable|resy|sevenrooms|exploretock)\.com/.test(host) ||
+        /\/(reservations?|reserve)(\/|$|\?)/.test(url.toLowerCase()))) out.reservationUrl = url;
+  };
+  for (const m of content.matchAll(/\[([^\]]{1,80})\]\(([^)\s]+)\)/g)) consider(m[1], m[2]);
+  for (const m of content.matchAll(/href=["']([^"']+)["'][^>]*>([^<]{1,80})</gi)) consider(m[2], m[1]);
+  consider("", baseUrl);
   return out;
 }

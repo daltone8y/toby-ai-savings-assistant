@@ -126,3 +126,87 @@ const actions = extractActionLinks("[Menu](https://hookedonharrys.com/menu) [Res
 assert(actions.menuUrl?.includes("/menu") && actions.reservationUrl?.includes("opentable"), "Real menu/reservation links must be extracted");
 assert(!extractActionLinks("No links here", "https://example.com").menuUrl, "No menu link is invented");
 console.log("Retrieval checks passed.");
+
+// --- Dec 23 v38 regressions: named local business + dinner junk ---
+import {
+  buildMapsQuery, extractMerchantName, isJunkDealSource,
+  isNamedBusinessResult, isOfficialBusinessPage, stripAreaFromBusinessName,
+} from "../supabase/functions/_shared/searchQuality.ts";
+import { extractExpirationDate, extractSavings } from "../supabase/functions/_shared/extraction.ts";
+
+const namedTerm = "Harry's Seafood Bar & Grille Ocala";
+const officialHarrys = {
+  title: "Ocala | Harry's Seafood Bar & Grille",
+  url: "https://hookedonharrys.com/location/ocala",
+  content: "Harry's Seafood Bar & Grille in Ocala. 24 SE 1st Ave, Ocala, FL 34471. Open daily 11am-10pm. Fresh seafood, steaks, cocktails, private events and catering. Call us or visit today for lunch and dinner with family and friends in downtown Ocala Florida. [Menu](/menus) [Reservations](/reservations)",
+};
+// Official page has no deal wording and no $ amount: it must still surface.
+assert(isRelevantSearchResult(officialHarrys, namedTerm, "B"), "Official named-business page without deal wording must pass");
+assert(isNamedBusinessResult(officialHarrys, "Harry's Seafood Bar & Grille"), "Official page is a named-business result");
+assert(isOfficialBusinessPage(officialHarrys, "Harry's Seafood Bar & Grille"), "hookedonharrys.com is the official page");
+assert(sourceRank(officialHarrys.url, undefined, "Harry's Seafood Bar & Grille", officialHarrys.title) === 0, "Official named page ranks first");
+assert(sourceRank("https://restaurants-florida.nears.me/harrys-ocala", undefined, "Harry's Seafood Bar & Grille", "Harry's Seafood Bar & Grille Ocala") > 0, "Guide listing must not outrank official");
+const harrysActions = extractActionLinks(officialHarrys.content, officialHarrys.url);
+assert(harrysActions.menuUrl === "https://hookedonharrys.com/menus", `Relative menu link must resolve, got ${harrysActions.menuUrl}`);
+assert(harrysActions.reservationUrl === "https://hookedonharrys.com/reservations", `Relative reservation link must resolve, got ${harrysActions.reservationUrl}`);
+assert(stripAreaFromBusinessName("Harry's Seafood Bar & Grille Ocala", "Ocala, FL") === "Harry's Seafood Bar & Grille", "City must leave the quoted business name");
+const namedPlan = buildSearchPlan(namedTerm, "Ocala, FL", "");
+assert(namedPlan[0].query.includes(`"Harry's Seafood Bar & Grille" Ocala, FL official`), `Named plan must target official page first, got ${namedPlan[0].query}`);
+assert(namedPlan.every((pl) => pl.excludeDomains.includes("instagram.com") && pl.excludeDomains.includes("yelp.com") && pl.excludeDomains.includes("tiktok.com")), "Named plan must exclude social/review domains");
+
+const namedJunk = [
+  { title: "Happy Hour in Ocala, FL: Times & Deals by Day (Oct 2026)", url: "https://onlyinocala.com/happy-hour", content: "Happy hour deals in Ocala including Harry's Seafood Bar and Grille specials, discounts and offers at many restaurants around town every weekday afternoon." },
+  { title: "Kids Eat Free in Ocala, FL", url: "https://onlyinocala.com/kids-eat-free", content: "Kids eat free deals in Ocala including Harry's Seafood specials and restaurant discounts for families dining out around town this week." },
+  { title: "Harry's Seafood Bar & Grille Lakeland", url: "https://www.yelp.com/biz/harrys-seafood-bar-and-grille-lakeland", content: "Harry's Seafood Bar and Grille in Lakeland, FL reviews, photos, dinner specials and happy hour deals for seafood lovers visiting the area today." },
+  { title: "Hooked on Harry's on Instagram", url: "https://www.instagram.com/hookedonharrys/", content: "Harry's Seafood Bar and Grille Ocala: buy $100 in gift cards, get a FREE $30 bonus gift card, ends December 24. Dinner deals and specials." },
+];
+for (const j of namedJunk) assert(!isRelevantSearchResult(j, namedTerm, "B"), `Named-search junk must be filtered: ${j.url}`);
+
+const dinnerJunk = [
+  { title: "Ocala dinner deals", url: "https://www.tiktok.com/@foodie/video/123", content: "Dinner deals and restaurant specials in Ocala Florida, cheap eats, happy hour discounts and food offers you need to try this week with friends." },
+  { title: "Monday Food Deals", url: "https://dailyeathours.com/monday-food-deals", content: "Monday food deals, dinner specials, restaurant discounts and happy hour offers across many chains and local restaurants for hungry diners everywhere." },
+  { title: "Best Restaurants in Ocala, FL", url: "https://www.yelp.com/search?find_desc=restaurants&find_loc=Ocala%2C+FL", content: "Yelp search results for dinner deals, restaurant specials, happy hour discounts and offers in Ocala Florida from local businesses and chains." },
+  { title: "Happy Hour in Ocala, FL: Times & Deals by Day", url: "https://onlyinocala.com/happy-hour", content: "Happy hour specials and dinner deals at restaurants in Ocala Florida, discounts and offers listed by day for local diners and visitors." },
+  { title: "Valpak Coupons in Ocala", url: "https://www.valpak.com/ocala-fl/coupons", content: "Valpak coupons for dinner deals, restaurant specials, discounts and offers in Ocala Florida for local dining and family meals this month." },
+];
+for (const j of dinnerJunk) {
+  assert(isJunkDealSource(j), `Dinner junk source must be recognised: ${j.url}`);
+  assert(!isRelevantSearchResult(j, "dinner deals", "B"), `Dinner junk must be filtered: ${j.url}`);
+}
+// Official happy-hour page is not a listicle.
+assert(isRelevantSearchResult(
+  { title: "IHOP Happy Hour Specials in Ocala", url: "https://www.ihop.com/en/specials", content: "IHOP happy hour dinner specials and deals at 1124 Southwest Pine Avenue, Ocala, FL. Discounts on entrees every weekday afternoon for dine-in guests." },
+  "dinner deals", "B"), "Official chain specials page must pass");
+
+// Same business twice collapses and enriches (Black Sheep, Applebee's, Harry's guide).
+const merged = deduplicateOffers([
+  { sourceUrl: "https://hookedonharrys.com/location/ocala", businessName: "Ocala | Harry's Seafood Bar & Grille", merchant: "Harry's Seafood Bar & Grille", isLocal: true, websiteUrl: "https://hookedonharrys.com/location/ocala" },
+  { sourceUrl: "https://restaurants-florida.nears.me/harrys", businessName: "Harry's Seafood Bar & Grille Ocala", merchant: "Harry's Seafood Bar & Grille", isLocal: true, distance: "1.8 miles away", distanceMiles: 1.8, mapsUrl: "https://www.google.com/maps/dir/?api=1&destination=24%20SE%201st%20Ave%2C%20Ocala%2C%20FL" },
+  { sourceUrl: "https://theblacksheeponbroadway.com/events", businessName: "Events at The Black Sheep on Broadway", merchant: "The Black Sheep on Broadway", isLocal: true },
+  { sourceUrl: "https://theblacksheeponbroadway.com/", businessName: "The Black Sheep on Broadway", merchant: "The Black Sheep on Broadway", isLocal: true, menuUrl: "https://theblacksheeponbroadway.com/menu" },
+  { sourceUrl: "https://restaurants.applebees.com/fl/ocala/2615-sw-19th-ave-rd", businessName: "Applebee's Grill + Bar Ocala", merchant: "Applebee's", isLocal: true },
+  { sourceUrl: "https://www.applebees.com/en/specials", businessName: "Applebee's Specials", merchant: "Applebee's", isLocal: true },
+]);
+assert(merged.length === 3, `Same business must collapse to one result each, got ${merged.length}`);
+assert(merged[0].distanceMiles === 1.8 && !!merged[0].mapsUrl, "Guide address/distance must merge into the official result");
+assert(merged[1].menuUrl?.includes("/menu"), "Menu link must merge into the kept business result");
+
+// Merchant names are never truncated.
+assert(extractMerchantName({ title: "Events", url: "https://theblacksheeponbroadway.com/events", content: "Live music and dinner specials at The Black Sheep on Broadway in Ocala this weekend." }) === "The Black Sheep on Broadway", "Merchant must not truncate to 'The Black'");
+assert(extractMerchantName({ title: "Specials", url: "https://www.applebees.com/en/specials", content: "Dinner deals and happy hour specials at Applebee's in Ocala, Florida." }) === "Applebee's", "Merchant must not truncate to 'Applebee'");
+
+// Maps destinations: address or business+city, never a page title.
+assert(buildMapsQuery({ addressLine: "24 SE 1st Ave", addressCity: "Ocala", addressState: "FL" }) === "24 SE 1st Ave, Ocala, FL", "Maps must use the street address");
+assert(buildMapsQuery({ businessName: "Harry's Seafood Bar & Grille Ocala", city: "Ocala", state: "FL" }) === "Harry's Seafood Bar & Grille, Ocala, FL", "Maps must use business name + city");
+assert(buildMapsQuery({ merchant: "Happy Hour in Ocala, FL: Times & Deals by Day", city: "Ocala", state: "FL" }) === undefined, "Maps must never use a listicle title");
+
+// Expiration garbage is rejected; real dates still parse.
+assert(extractExpirationDate("Happy hour through Friday 11 at participating restaurants") === undefined, "'through Friday 11' is not an expiration");
+assert(extractExpirationDate("Offer ends December 24th")?.includes("December 24"), "Real expiration must parse");
+assert(extractExpirationDate("Valid through 2/30/2027") === undefined, "Impossible calendar date must be rejected");
+
+// Savings: explicit bonus amount only, never the purchase denomination.
+const bonus = extractSavings("Buy $100 in gift cards and get a FREE $30 bonus gift card, ends December 24");
+assert(bonus.amount === 30, `Explicit $30 bonus must show as $30, got ${bonus.amount}`);
+assert(extractSavings("Gift cards available in $25, $50 and $100 amounts for dinner").amount === undefined, "Gift-card denominations are not savings");
+console.log("Named-local and dinner-junk regression checks passed.");
