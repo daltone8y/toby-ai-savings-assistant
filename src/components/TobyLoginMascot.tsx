@@ -10,7 +10,7 @@ export function TobyLoginMascot({ size = 200, className = '' }: TobyLoginMascotP
       alt="Toby, the savings detective dog"
       loading="eager"
       decoding="async"
-      style={{ display: "block", width: size, height: size, objectFit: "contain", flexShrink: 0 }}
+      style={{ display: "block", width: size, height: size, objectFit: "contain", flexShrink: 0, mixBlendMode: "screen" }}
     />
   );
 }

@@ -23,6 +23,7 @@ export function TobyMascot({ size = 200, className = '', digging = false }: Toby
         opacity: 1,
         visibility: "visible",
         flexShrink: 0,
+        mixBlendMode: "screen",
       }}
     />
   );
