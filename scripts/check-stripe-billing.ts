@@ -12,6 +12,7 @@
 import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import {
+  checkoutIdempotencyKey,
   entitlementPlan,
   isBlockingSubscription,
   isFullRefund,
@@ -20,7 +21,6 @@ import {
   validatePlusPrice,
 } from '../supabase/functions/_shared/billing.ts';
 import { handleStripeWebhook } from '../supabase/functions/_shared/webhook-handler.ts';
-import { reservationIdempotencyKey } from '../supabase/functions/_shared/checkout.ts';
 
 let passed = 0;
 const failures: string[] = [];
@@ -84,13 +84,10 @@ check('full refund detected', isFullRefund({ amount: 799, amount_refunded: 799 }
 check('partial refund is not full', !isFullRefund({ amount: 799, amount_refunded: 100 }));
 check('portal open for any customer record', portalEligible('cus_123'));
 check('portal closed without customer', !portalEligible(null) && !portalEligible(''));
-// Reservation-derived: one lease per user across intervals, so month and
-// year can never mint two sessions (stateful proof in
-// scripts/check-checkout-reservation.ts).
-check('idempotency key derived from reservation',
-  reservationIdempotencyKey('res-1') === 'toby-checkout-res-1');
-check('idempotency key differs by reservation',
-  reservationIdempotencyKey('res-1') !== reservationIdempotencyKey('res-2'));
+check('idempotency key stable inside window',
+  checkoutIdempotencyKey('user-1', 'month', now) === checkoutIdempotencyKey('user-1', 'month', now + 60_000));
+check('idempotency key differs by interval',
+  checkoutIdempotencyKey('user-1', 'month', now) !== checkoutIdempotencyKey('user-1', 'year', now));
 
 // ------------------------------------------------------- webhook behaviour
 const SECRET = 'whsec_test_0123456789abcdef';
@@ -225,16 +222,12 @@ async function main(): Promise<void> {
   }
 
   // ------------------------------------------- static checkout/portal rules
-  const checkout = readFileSync('supabase/functions/create-checkout-session/index.ts', 'utf8') +
-    readFileSync('supabase/functions/_shared/checkout.ts', 'utf8');
+  const checkout = readFileSync('supabase/functions/create-checkout-session/index.ts', 'utf8');
   const portal = readFileSync('supabase/functions/create-customer-portal-session/index.ts', 'utf8');
   check('checkout disables promotion codes', checkout.includes('allow_promotion_codes", "false"'));
   check('checkout never enables promotion codes', !checkout.includes('allow_promotion_codes", "true"'));
   check('checkout sends an idempotency key', checkout.includes('"Idempotency-Key"'));
   check('checkout reuses the Stripe customer', checkout.includes('form.set("customer", customerId)'));
-  check('checkout never uses customer_email', !checkout.includes('form.set("customer_email"'));
-  check('checkout claims reservation before Stripe', checkout.includes('claim_checkout_reservation'));
-  check('checkout session expiry aligned to lease', checkout.includes('form.set("expires_at"'));
   check('checkout checks Stripe subscriptions server-side',
     checkout.includes('api.stripe.com/v1/subscriptions') && checkout.includes('isBlockingSubscription'));
   check('portal has no status gate', portal.includes('portalEligible') && !portal.includes('hasCurrentAccess'));

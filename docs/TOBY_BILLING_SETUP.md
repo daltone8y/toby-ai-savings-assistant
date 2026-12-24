@@ -34,11 +34,10 @@ endpoint and test secret key, pointed only at the test Supabase project
 point a test webhook at production, and confirm the project ref and test
 mode before paying with a test card.
 
-> Current limitation: the deployed `stripe-webhook` handler rejects
-> non-livemode events (`test_mode_event`), so a test-mode end-to-end payment
-> cannot grant Plus against the production function as-is. Test-mode E2E
-> needs a test deployment/environment design for that gate; never weaken
-> the production livemode check to make testing pass.
+Test-mode events are ignored by default. Only the test project sets
+`STRIPE_ALLOW_TEST_MODE_EVENTS=true` so test events can be processed end
+to end. **Never set that flag in production** — production must keep
+rejecting non-livemode events.
 
 ## Supabase Edge Function secrets
 
@@ -50,6 +49,8 @@ project, live secrets only on production, after test E2E passes):
 - `STRIPE_WEBHOOK_SECRET`: signing secret for that environment's Stripe
   webhook endpoint.
 - `TOBY_APP_URL`: canonical deployed Toby app URL, no trailing slash.
+- `STRIPE_ALLOW_TEST_MODE_EVENTS`: test project only, see above. Leave
+  unset in production.
 - Optional: `STRIPE_PRODUCT_ID` (webhook rejects Plus prices from any other
   product), `STRIPE_PRICE_MONTHLY_LOOKUP_KEY` /
   `STRIPE_PRICE_ANNUAL_LOOKUP_KEY` (default `toby_plus_monthly` /
@@ -103,7 +104,7 @@ Apply the checkout-reservations migration **before** deploying a
 
 ## Test before accepting real payments
 
-In test mode (subject to the livemode-gate limitation above):
+In test mode (test project only, with `STRIPE_ALLOW_TEST_MODE_EVENTS=true` there):
 
 1. Register a new test user and complete the required profile.
 2. Confirm the user gets 10 free searches with no expiry.
