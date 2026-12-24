@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.app.json",
     "check:extraction": "npx --yes tsx@4.20.6 scripts/check-extraction.ts",
     "check:paywall": "node scripts/check-paywall.mjs",
-    "check:stripe": "npx --yes tsx@4.20.6 scripts/check-stripe-issuer.ts",
+    "check:stripe": "npx --yes tsx@4.20.6 scripts/check-stripe-issuer.ts && npm run check:stripe-billing && npm run check:checkout-reservation",
     "setup:plans": "npx --yes tsx@4.20.6 scripts/setup-stripe-plans.ts",
     "check:promo-paywall": "npx --yes tsx@4.20.6 scripts/check-promo-paywall.ts",
     "check:quota": "node scripts/check-quota.mjs",
@@ -20,7 +20,8 @@
     "check:search-quality": "npx --yes tsx@4.20.6 scripts/check-search-quality.ts",
     "check:pwa": "node scripts/check-pwa.mjs",
     "check:stripe-billing": "npx --yes tsx@4.20.6 scripts/check-stripe-billing.ts",
-    "check:checkout-reservation": "npx --yes tsx@4.20.6 scripts/check-checkout-reservation.ts"
+    "check:checkout-reservation": "npx --yes tsx@4.20.6 scripts/check-checkout-reservation.ts && npm run check:checkout-reservation-db",
+    "check:checkout-reservation-db": "node scripts/check-checkout-reservation-db.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.57.4",
@@ -44,7 +45,7 @@
     "tailwindcss": "^3.4.1",
     "typescript": "^5.5.3",
     "typescript-eslint": "^8.3.0",
-    "vite": "^6.4.5"
+    "vite": "^6.4.6"
   },
   "overrides": {
     "minimatch@3": {

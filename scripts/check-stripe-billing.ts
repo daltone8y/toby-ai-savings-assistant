@@ -23,7 +23,7 @@ import {
   validatePlusItems,
   validatePlusPrice,
 } from '../supabase/functions/_shared/billing.ts';
-import { handleStripeWebhook } from '../supabase/functions/_shared/webhook-handler.ts';
+import { handleStripeWebhook, isTestModeStripeKey } from '../supabase/functions/_shared/webhook-handler.ts';
 import { reservationIdempotencyKey } from '../supabase/functions/_shared/checkout.ts';
 
 let passed = 0;
@@ -536,17 +536,58 @@ async function main(): Promise<void> {
       w.subs.get(userId)?.plan === 'plus' && w.holds.length === 0);
   }
 
-  // ---- Test-mode gate: ignored by default, processed only when allowed.
+  // ---- Test-mode gate: flag AND a test-mode secret key are both required.
+  // The test project (flag on + sk_test_/rk_test_) processes test events;
+  // production (live key) rejects them even if the flag is set by mistake.
+  check('sk_test_ key recognised as test-mode', isTestModeStripeKey('sk_test_stub'));
+  check('rk_test_ key recognised as test-mode', isTestModeStripeKey('rk_test_stub'));
+  check('sk_live_ key is not test-mode', !isTestModeStripeKey('sk_live_stub'));
+  check('rk_live_ key is not test-mode', !isTestModeStripeKey('rk_live_stub'));
+  check('missing key fails closed', !isTestModeStripeKey(undefined) && !isTestModeStripeKey(''));
+  check('unrecognised key fails closed', !isTestModeStripeKey('sk_stub'));
   {
-    const w = world();
-    seedPaid(w);
-    const body = evt('customer.subscription.created', stripeSub(), { livemode: false });
-    const ignored = await send(w, body);
+    const body = () => evt('customer.subscription.created', stripeSub(), { livemode: false });
+
+    const wDefault = world(); seedPaid(wDefault);
+    const ignored = await send(wDefault, body());
     check('test-mode event ignored by default',
-      ignored.body.ignored === 'test_mode_event' && w.subs.size === 0, JSON.stringify(ignored.body));
-    const allowed = await send(w, body, { allowTestModeEvents: true });
-    check('test-mode event processed when flag allows',
-      allowed.body.plan === 'plus' && w.subs.get(userId)?.plan === 'plus', JSON.stringify(allowed.body));
+      ignored.body.ignored === 'test_mode_event' && wDefault.subs.size === 0, JSON.stringify(ignored.body));
+
+    const wTestKeyNoFlag = world(); seedPaid(wTestKeyNoFlag);
+    const noFlag = await send(wTestKeyNoFlag, body(), { stripeSecretKey: 'sk_test_stub' });
+    check('test-mode event ignored with test key but no flag',
+      noFlag.body.ignored === 'test_mode_event' && wTestKeyNoFlag.subs.size === 0, JSON.stringify(noFlag.body));
+
+    const wProd = world(); seedPaid(wProd);
+    const prodFlag = await send(wProd, body(),
+      { allowTestModeEvents: true, stripeSecretKey: 'sk_live_stub' });
+    check('production rejects test event even with flag set (live key)',
+      prodFlag.body.ignored === 'test_mode_event' && wProd.subs.size === 0, JSON.stringify(prodFlag.body));
+
+    const wNoKey = world(); seedPaid(wNoKey);
+    const noKey = await send(wNoKey, body(),
+      { allowTestModeEvents: true, stripeSecretKey: undefined });
+    check('test-mode event ignored with flag but no secret key',
+      noKey.body.ignored === 'test_mode_event' && wNoKey.subs.size === 0, JSON.stringify(noKey.body));
+
+    const wTest = world(); seedPaid(wTest);
+    const allowed = await send(wTest, body(),
+      { allowTestModeEvents: true, stripeSecretKey: 'sk_test_stub' });
+    check('test project processes test event (flag + sk_test_)',
+      allowed.body.plan === 'plus' && wTest.subs.get(userId)?.plan === 'plus', JSON.stringify(allowed.body));
+
+    const wRestricted = world(); seedPaid(wRestricted);
+    const allowedRk = await send(wRestricted, body(),
+      { allowTestModeEvents: true, stripeSecretKey: 'rk_test_stub' });
+    check('test project processes test event (flag + rk_test_)',
+      allowedRk.body.plan === 'plus' && wRestricted.subs.get(userId)?.plan === 'plus', JSON.stringify(allowedRk.body));
+
+    // Live events are unaffected by the gate in production configuration.
+    const wLive = world(); seedPaid(wLive);
+    const live = await send(wLive, evt('customer.subscription.created', stripeSub()),
+      { allowTestModeEvents: true, stripeSecretKey: 'sk_live_stub' });
+    check('live event still processed with flag set (live key)',
+      live.body.plan === 'plus' && wLive.subs.get(userId)?.plan === 'plus', JSON.stringify(live.body));
   }
 
   // Checkout completed at a promo-undercut amount is ignored.
@@ -603,6 +644,11 @@ async function main(): Promise<void> {
   check('docs warn test-mode flag is test-project only',
     billingDocs.includes('STRIPE_ALLOW_TEST_MODE_EVENTS') &&
     billingDocs.includes('Never set that flag in production'));
+  check('docs state flag needs a test-mode secret key',
+    billingDocs.includes('sk_test_') && billingDocs.includes('rk_test_'));
+  const handler = readFileSync('supabase/functions/_shared/webhook-handler.ts', 'utf8');
+  check('handler gates test events on test-mode key prefix',
+    handler.includes('isTestModeStripeKey(deps.stripeSecretKey)'));
 
   console.log(`\nStripe billing checks: ${passed} passed, ${failures.length} failed`);
   for (const f of failures) console.error(`FAIL: ${f}`);

@@ -24,7 +24,10 @@
  *                           default unset/false: test-mode events are
  *                           ignored. Set "true" ONLY on the isolated test
  *                           Supabase project for test-mode E2E; NEVER in
- *                           production.
+ *                           production. Defence in depth: the flag is
+ *                           honoured only when STRIPE_SECRET_KEY is a
+ *                           test-mode key (sk_test_/rk_test_), so setting
+ *                           it in production (live key) changes nothing.
  *   SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY are injected automatically.
  *
  * verify_jwt = false on purpose: Stripe cannot present a Supabase JWT, so
@@ -64,6 +67,8 @@ Deno.serve(async (request: Request): Promise<Response> => {
     expectedProductId: Deno.env.get("STRIPE_PRODUCT_ID") ?? null,
     // Default false (production-safe). Only the isolated test project sets
     // this to "true" so Stripe test-mode events can be exercised end to end.
+    // The handler additionally requires a test-mode secret key, so this
+    // flag alone cannot enable test events in production.
     allowTestModeEvents: Deno.env.get("STRIPE_ALLOW_TEST_MODE_EVENTS") === "true",
   });
 

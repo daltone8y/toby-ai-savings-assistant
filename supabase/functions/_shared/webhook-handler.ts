@@ -41,7 +41,10 @@
  *     stored plan (billing.ts) and DB effective_plan() implement the same
  *     rule.
  *   - Test-mode events are ignored unless `allowTestModeEvents` is set
- *     (STRIPE_ALLOW_TEST_MODE_EVENTS=true, test project only, default off).
+ *     (STRIPE_ALLOW_TEST_MODE_EVENTS=true, test project only, default off)
+ *     AND the configured Stripe secret key is itself a test-mode key
+ *     (sk_test_/rk_test_). Production holds a live key, so the flag alone
+ *     can never let a test event write to production.
  */
 
 import { generateLicenseKey, isPaidSession, verifyStripeSignature } from "./stripe.ts";
@@ -52,6 +55,17 @@ import {
   isFullRefund,
   validatePlusItems,
 } from "./billing.ts";
+
+/**
+ * True only for Stripe test-mode secret/restricted keys. This is the
+ * environment gate for test events: the isolated test project is
+ * configured with a test key, production with a live key, so requiring
+ * this prefix makes STRIPE_ALLOW_TEST_MODE_EVENTS inert in production
+ * even if it is set there by mistake. Missing/unknown keys fail closed.
+ */
+export function isTestModeStripeKey(key: string | null | undefined): boolean {
+  return typeof key === "string" && /^(?:sk|rk)_test_/.test(key.trim());
+}
 
 /** Events after which money has actually been captured. */
 export const ISSUE_EVENTS: ReadonlySet<string> = new Set([
@@ -94,7 +108,10 @@ export interface WebhookDeps {
   /**
    * Allow non-livemode (test) events to be processed. Default false so a
    * test event can never write to production. Set ONLY on the isolated test
-   * project (STRIPE_ALLOW_TEST_MODE_EVENTS=true) for test-mode E2E.
+   * project (STRIPE_ALLOW_TEST_MODE_EVENTS=true) for test-mode E2E. Even
+   * when set, test events are processed only if `stripeSecretKey` is a
+   * test-mode key (sk_test_/rk_test_): a production deployment holding a
+   * live key keeps rejecting them if the flag is set by mistake.
    */
   allowTestModeEvents?: boolean;
   /** Injectable for tests; defaults to global fetch. */
@@ -1046,8 +1063,13 @@ export async function handleStripeWebhook(
   // A validly signed Stripe TEST event must never create or change a row in
   // the production Supabase project. Acknowledge it after signature
   // verification so Stripe does not retry it. The isolated test project may
-  // opt in with STRIPE_ALLOW_TEST_MODE_EVENTS=true (default off everywhere).
-  if (event.livemode !== true && deps.allowTestModeEvents !== true) {
+  // opt in with STRIPE_ALLOW_TEST_MODE_EVENTS=true (default off everywhere),
+  // but the flag is honoured only alongside a test-mode secret key: if the
+  // flag is ever set in production by mistake, the live key there still
+  // makes every test event a no-op.
+  const testEventsAllowed = deps.allowTestModeEvents === true &&
+    isTestModeStripeKey(deps.stripeSecretKey);
+  if (event.livemode !== true && !testEventsAllowed) {
     return { status: 200, body: { received: true, ignored: "test_mode_event" } };
   }
 
