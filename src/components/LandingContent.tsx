@@ -25,7 +25,7 @@ export function LandingHero({ onCreateAccount }: HeroProps) {
           <TobyLoginMascot size={224} />
         </div>
         <div className="max-w-xl">
-          <p className="text-xs font-bold uppercase tracking-[0.22em] text-emerald-400">Your savings sidekick</p>
+          <p className="text-xs font-bold uppercase tracking-[0.22em] text-emerald-400">Your AI deal-digging dog detective</p>
           <h1 className="mt-3 text-3xl sm:text-4xl lg:text-[2.8rem] font-extrabold leading-[1.08] tracking-tight">Stop overpaying. Let Toby dig up deals on anything.</h1>
           <p className="mt-4 text-base sm:text-lg text-slate-300 leading-relaxed">Tell Toby what you&rsquo;re shopping for. He digs through coupons, local deals, rebates and rewards to help you find a better price before you buy.</p>
         </div>
