@@ -222,3 +222,18 @@ const noteMerged = deduplicateOffers([
 ]);
 assert(noteMerged.length === 1 && noteMerged[0].distanceMiles === 1.9 && /1\.9 miles/.test(noteMerged[0].locationNote || ""), "Merged distance must carry its matching location note");
 console.log("v39 re-test flaw regression checks passed.");
+
+// Card-title and wrong-city guide flaws from the v40 Harry's re-test.
+import { cleanBusinessTitle } from "../supabase/functions/_shared/searchQuality.ts";
+assert(cleanBusinessTitle("Ocala | Harry's Seafood Bar & Grille") === "Harry's Seafood Bar & Grille", "Card title must not be the bare city 'Ocala'");
+assert(cleanBusinessTitle("Reservations | La Cuisine") === "La Cuisine", "Card title must not be the page label 'Reservations'");
+assert(cleanBusinessTitle("Pizza Hut Coupons & Deals") === "Pizza Hut Coupons & Deals", "Plain titles stay whole");
+assert(extractMerchantName({ title: "18 South Restaurant & Saloon", url: "https://18southocala.com/", content: "Happy hour dinner specials in Ocala Florida for local guests every weekday." }) === "18 South Restaurant & Saloon", "Digit-start business name must be the merchant");
+assert(!isRelevantSearchResult(
+  { title: "Harry's Seafood Bar & Grille: St. Augustine, 46 Avenida Menendez", url: "https://www.findglocal.com/US/Saint-Augustine/123/Harrys", content: "Harry's Seafood Bar and Grille happy hour specials and dinner deals in Saint Augustine Florida for visiting diners." },
+  namedTerm, "B", "Ocala"), "Wrong-city guide listing must be filtered for a named search");
+assert(isRelevantSearchResult(
+  { title: "Harry's Seafood Bar & Grille Ocala", url: "https://restaurants-florida.nears.me/harrys-ocala", content: "Harry's Seafood Bar and Grille at 24 SE 1st Ave, Ocala, FL 34471. Happy hour specials and dinner deals daily." },
+  namedTerm, "B", "Ocala"), "Own-city guide fallback may remain for a named search");
+console.log("Card-title and wrong-city guide regression checks passed.");
+assert(cleanBusinessTitle("Cantina Tex-Mex & Tequila - Ocala") === "Cantina Tex-Mex & Tequila", "Hyphenated names must not truncate at the hyphen");
