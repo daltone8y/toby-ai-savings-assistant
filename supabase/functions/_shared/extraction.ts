@@ -74,6 +74,11 @@ function formatResolvedDate(
   return label;
 }
 
+/** Returns true only when the parser has positively flagged an extracted date as stale. */
+export function isExpiredExpirationDate(expirationDate: string | undefined): boolean {
+  return !!expirationDate && /\\(may be expired\\)$/i.test(expirationDate.trim());
+}
+
 /**
  * Extracts an expiry date from scraped offer content.
  *
