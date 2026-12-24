@@ -1,6 +1,11 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { jsonResponse, resolveCors } from "../_shared/cors.ts";
-import { checkoutIdempotencyKey, isBlockingSubscription } from "../_shared/billing.ts";
+import { isBlockingSubscription } from "../_shared/billing.ts";
+import {
+  CHECKOUT_LEASE_SECONDS,
+  createTobyCheckout,
+  type ClaimResult,
+} from "../_shared/checkout.ts";
 
 Deno.serve(async (req: Request) => {
   const cors = resolveCors(req);
@@ -35,9 +40,10 @@ Deno.serve(async (req: Request) => {
   const authClient = createClient(supabaseUrl, anonKey);
   const { data, error } = await authClient.auth.getUser(token);
   if (error || !data.user) return jsonResponse({ error: "Your session expired. Please sign in again." }, 401, cors);
+  const userId = data.user.id;
 
   const admin = createClient(supabaseUrl, serviceKey);
-  const { data: profile, error: profileError } = await admin.from("profiles").select("first_name,last_name,city,state").eq("id", data.user.id).maybeSingle();
+  const { data: profile, error: profileError } = await admin.from("profiles").select("first_name,last_name,city,state").eq("id", userId).maybeSingle();
   if (profileError || !profile || !profile.first_name?.trim() || !profile.last_name?.trim() || !profile.city?.trim() || !profile.state?.trim()) {
     return jsonResponse({ error: "Complete your Toby profile before subscribing." }, 409, cors);
   }
@@ -47,7 +53,7 @@ Deno.serve(async (req: Request) => {
   const { data: existingSubscription, error: subscriptionError } = await admin
     .from("subscriptions")
     .select("plan,status,current_period_end,stripe_customer_id,stripe_subscription_id")
-    .eq("user_id", data.user.id)
+    .eq("user_id", userId)
     .maybeSingle();
   if (subscriptionError) {
     console.error("Toby subscription lookup failed", subscriptionError.message);
@@ -58,8 +64,7 @@ Deno.serve(async (req: Request) => {
     ? Date.parse(existingSubscription.current_period_end)
     : null;
   // Block every status that means a subscription already exists — including
-  // past_due/incomplete/unpaid/paused, which previously slipped through and
-  // could create a duplicate. Those customers fix payment in the portal.
+  // past_due/incomplete/unpaid/paused. Those customers fix payment in the portal.
   if (isBlockingSubscription(existingSubscription?.status, currentPeriodEnd)) {
     return jsonResponse(
       { error: "A Toby Plus subscription already exists for this account. Use Manage subscription in Toby to update payment or cancel it before subscribing again." },
@@ -68,128 +73,101 @@ Deno.serve(async (req: Request) => {
     );
   }
 
-  // Server-side Stripe lookup: the DB row can be stale or missing (e.g. the
-  // webhook has not landed), so check Stripe itself before creating anything.
-  // Reuse the known customer, or one found by email whose subscription is
-  // tagged with this user id, instead of minting a new customer each time.
-  const stripeHeaders = { Authorization: `Bearer ${stripeKey}` };
-  let customerId = typeof existingSubscription?.stripe_customer_id === "string" &&
+  const knownCustomerId = typeof existingSubscription?.stripe_customer_id === "string" &&
       existingSubscription.stripe_customer_id.startsWith("cus_")
     ? existingSubscription.stripe_customer_id
     : null;
-  const candidateCustomers = new Set<string>(customerId ? [customerId] : []);
-  if (data.user.email) {
-    const searchUrl = new URL("https://api.stripe.com/v1/customers");
-    searchUrl.searchParams.set("email", data.user.email);
-    searchUrl.searchParams.set("limit", "10");
-    const searchResponse = await fetch(searchUrl.toString(), { headers: stripeHeaders });
-    if (!searchResponse.ok) {
-      console.error("Toby Stripe customer lookup failed", searchResponse.status);
-      return jsonResponse({ error: "Subscription status is temporarily unavailable. Please try again." }, 503, cors);
-    }
-    const found = await searchResponse.json().catch(() => ({}));
-    for (const customer of Array.isArray(found?.data) ? found.data : []) {
-      if (typeof customer?.id === "string") candidateCustomers.add(customer.id);
-      if (!customerId && customer?.metadata?.user_id === data.user.id &&
-          typeof customer?.id === "string") {
-        customerId = customer.id;
+
+  // From here the shared orchestration claims the per-user reservation lease
+  // atomically before any Stripe call, so concurrent monthly+annual (or
+  // abandoned-session-then-annual) attempts cannot both create a payable
+  // session. See _shared/checkout.ts and the checkout_reservations migration.
+  const result = await createTobyCheckout({
+    userId,
+    email: data.user.email ?? null,
+    interval,
+    appUrl,
+    stripeKey,
+    lookupKey,
+    expectedAmountCents: expectedAmount,
+    knownCustomerId,
+    claim: async (): Promise<ClaimResult | null> => {
+      const { data: rows, error: claimError } = await admin.rpc(
+        "claim_checkout_reservation",
+        {
+          p_user_id: userId,
+          p_billing_interval: interval,
+          p_lease_seconds: CHECKOUT_LEASE_SECONDS,
+        },
+      );
+      const row = Array.isArray(rows) ? rows[0] : null;
+      if (claimError || !row?.reservation_id) {
+        console.error("Toby checkout reservation claim failed", claimError?.message);
+        return null;
       }
-    }
-  }
-  for (const candidate of candidateCustomers) {
-    const subsUrl = new URL("https://api.stripe.com/v1/subscriptions");
-    subsUrl.searchParams.set("customer", candidate);
-    subsUrl.searchParams.set("status", "all");
-    subsUrl.searchParams.set("limit", "100");
-    const subsResponse = await fetch(subsUrl.toString(), { headers: stripeHeaders });
-    if (!subsResponse.ok) {
-      console.error("Toby Stripe subscription lookup failed", subsResponse.status);
-      return jsonResponse({ error: "Subscription status is temporarily unavailable. Please try again." }, 503, cors);
-    }
-    const subs = await subsResponse.json().catch(() => ({}));
-    for (const sub of Array.isArray(subs?.data) ? subs.data : []) {
-      const belongsToUser = candidate === customerId ||
-        sub?.metadata?.user_id === data.user.id;
-      if (!belongsToUser) continue;
-      if (!customerId) customerId = candidate;
-      const subEnd = typeof sub?.current_period_end === "number"
-        ? sub.current_period_end * 1000
-        : (typeof sub?.items?.data?.[0]?.current_period_end === "number"
-          ? sub.items.data[0].current_period_end * 1000
-          : null);
-      if (isBlockingSubscription(sub?.status, subEnd)) {
-        return jsonResponse(
-          { error: "A Toby Plus subscription already exists for this account. Use Manage subscription in Toby to update payment or cancel it before subscribing again." },
-          409,
-          cors,
-        );
-      }
-    }
-  }
-
-  // Resolve the exact approved recurring price in the current Stripe mode.
-  // A stale or incorrectly priced lookup-key match must never be charged.
-  const priceUrl = new URL("https://api.stripe.com/v1/prices");
-  priceUrl.searchParams.append("lookup_keys[]", lookupKey);
-  priceUrl.searchParams.set("active", "true");
-  const priceResponse = await fetch(priceUrl.toString(), {
-    headers: { Authorization: `Bearer ${stripeKey}` },
-  });
-  const pricePayload = await priceResponse.json().catch(() => ({}));
-  const selectedPrice = Array.isArray(pricePayload?.data)
-    ? pricePayload.data.find((price: Record<string, unknown>) =>
-        price.active === true &&
-        price.lookup_key === lookupKey &&
-        price.unit_amount === expectedAmount &&
-        price.currency === "usd" &&
-        (price.recurring as Record<string, unknown> | undefined)?.interval === interval &&
-        (price.recurring as Record<string, unknown> | undefined)?.interval_count === 1 &&
-        (price.metadata as Record<string, unknown> | undefined)?.toby_plus === "1"
-      )
-    : null;
-
-  if (!priceResponse.ok || !selectedPrice?.id) {
-    console.error(`Toby Plus ${interval} Stripe price is missing or invalid`, priceResponse.status);
-    return jsonResponse({ error: `Toby Plus ${interval === "year" ? "$59.99 annual" : "$7.99 monthly"} checkout is not configured yet. Please try again later.` }, 503, cors);
-  }
-
-  const idempotencyKey = checkoutIdempotencyKey(data.user.id, interval);
-  const deterministicSuffix = idempotencyKey.replace(/[^a-z]/g, "").slice(-8).padEnd(8, "x");
-
-  const form = new URLSearchParams();
-  form.set("mode", "subscription");
-  form.set("integration_identifier", `toby_web_checkout_${deterministicSuffix}`);
-  form.set("success_url", `${appUrl}/?billing=success`);
-  form.set("cancel_url", `${appUrl}/?billing=cancelled`);
-  form.set("client_reference_id", data.user.id);
-  if (customerId) {
-    form.set("customer", customerId);
-  } else {
-    form.set("customer_email", data.user.email || "");
-  }
-  form.set("line_items[0][price]", String(selectedPrice.id));
-  form.set("line_items[0][quantity]", "1");
-  form.set("metadata[user_id]", data.user.id);
-  form.set("metadata[billing_interval]", interval);
-  form.set("subscription_data[metadata][user_id]", data.user.id);
-  form.set("subscription_data[metadata][billing_interval]", interval);
-  // Promotion codes stay off: a dashboard promo must not undercut the
-  // approved $7.99/$59.99 price (the webhook also rejects other amounts).
-  form.set("allow_promotion_codes", "false");
-
-  const response = await fetch("https://api.stripe.com/v1/checkout/sessions", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${stripeKey}`,
-      "Content-Type": "application/x-www-form-urlencoded",
-      "Idempotency-Key": idempotencyKey,
+      return {
+        claimed: row.claimed === true,
+        reservation: {
+          reservationId: row.reservation_id,
+          billingInterval: row.billing_interval === "year" ? "year" : "month",
+          status: typeof row.status === "string" ? row.status : "claimed",
+          stripeCustomerId: row.stripe_customer_id ?? null,
+          stripeSessionId: row.stripe_session_id ?? null,
+          expiresAtMs: Date.parse(row.expires_at),
+        },
+      };
     },
-    body: form,
+    release: async (reservationId) => {
+      await admin
+        .from("checkout_reservations")
+        .delete()
+        .eq("user_id", userId)
+        .eq("reservation_id", reservationId);
+    },
+    recordCustomer: async (reservationId, customerId) => {
+      await admin
+        .from("checkout_reservations")
+        .update({ stripe_customer_id: customerId, updated_at: new Date().toISOString() })
+        .eq("user_id", userId)
+        .eq("reservation_id", reservationId);
+      // Persist the customer on the subscriptions row (customer id only;
+      // plan/status are the webhook's to write) so the portal and later
+      // checkouts reuse this one customer instead of minting another.
+      const { error: persistError } = await admin
+        .from("subscriptions")
+        .upsert(
+          { user_id: userId, stripe_customer_id: customerId },
+          { onConflict: "user_id" },
+        );
+      if (persistError) throw new Error(persistError.message);
+    },
+    recordSession: async (reservationId, sessionId, customerId) => {
+      const { error: recordError } = await admin
+        .from("checkout_reservations")
+        .update({
+          status: "session_created",
+          stripe_session_id: sessionId,
+          stripe_customer_id: customerId,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("user_id", userId)
+        .eq("reservation_id", reservationId);
+      if (recordError) throw new Error(recordError.message);
+    },
+    extendLease: async (reservationId, expiresAtMs) => {
+      const { data: updated, error: extendError } = await admin
+        .from("checkout_reservations")
+        .update({
+          expires_at: new Date(expiresAtMs).toISOString(),
+          updated_at: new Date().toISOString(),
+        })
+        .eq("user_id", userId)
+        .eq("reservation_id", reservationId)
+        .select("reservation_id");
+      return !extendError && Array.isArray(updated) && updated.length === 1;
+    },
+    logError: (message, detail) => console.error(message, detail ?? ""),
   });
-  const checkout = await response.json().catch(() => ({}));
-  if (!response.ok || typeof checkout.url !== "string") {
-    console.error("Stripe checkout creation failed", response.status, checkout?.error?.type || "unknown");
-    return jsonResponse({ error: "Stripe could not start checkout. Please try again later." }, 502, cors);
-  }
-  return jsonResponse({ url: checkout.url }, 200, cors);
+
+  return jsonResponse(result.body, result.status, cors);
 });

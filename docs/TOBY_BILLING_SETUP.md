@@ -1,76 +1,129 @@
 # Toby billing deployment checklist
 
-The application code now uses Stripe Checkout Sessions created server-side for the signed-in Toby user. Do not use the old generic lifetime payment link for new subscriptions.
+Toby Plus is sold through Stripe Checkout Sessions created server-side for
+the signed-in Toby user (`create-checkout-session`). Do not use any old
+generic payment link for new subscriptions, and do not run the removed
+`scripts/setup-stripe-test.ts` (it created a $4.99 one-time payment link and
+could overwrite the Supabase webhook secret with a test endpoint secret).
+
+## Approved offer (exact)
+
+- **Free:** 10 searches, no expiry (not per month).
+- **Toby Plus monthly:** $7.99/month, Stripe price lookup key
+  `toby_plus_monthly`, 50 searches/month.
+- **Toby Plus annual:** $59.99/year, Stripe price lookup key
+  `toby_plus_annual`, 50 searches/month.
+
+Checkout resolves prices by lookup key and refuses any price that is not
+exactly the approved amount/currency/interval with `toby_plus=1` metadata.
+There is no `STRIPE_PRICE_MONTHLY` price-ID secret; nothing reads one.
+Promotion codes are disabled in checkout.
 
 ## Test-mode Stripe setup
 
-Run `npm run setup:plans` with a Stripe test-mode key to ensure the Toby Plus $4.99/month recurring price exists and extend the existing webhook subscriptions. The script does not create payment links or deactivate unrelated Stripe prices or links. Copy its `STRIPE_PRICE_MONTHLY` output into the Supabase Edge Function secrets. The app uses authenticated Checkout Sessions; it does not use standalone payment-link environment variables.
+Run `npm run setup:plans` with a Stripe **test-mode** key
+(`sk_test_...`/`rk_test_...`; live keys are refused). It idempotently
+ensures the Toby Plus product and both lookup-key prices above exist and
+extends the existing `stripe-webhook` endpoint with the events below.
+Restricted-key permissions: Products Write, Prices Write,
+Webhook Endpoints Write.
+
+Test mode is a separate Stripe environment: test prices, test webhook
+endpoint and test secret key, pointed only at the test Supabase project
+(`rycqoqiawdijnfvbcgft`). Never copy production secrets into test, never
+point a test webhook at production, and confirm the project ref and test
+mode before paying with a test card.
+
+> Current limitation: the deployed `stripe-webhook` handler rejects
+> non-livemode events (`test_mode_event`), so a test-mode end-to-end payment
+> cannot grant Plus against the production function as-is. Test-mode E2E
+> needs a test deployment/environment design for that gate; never weaken
+> the production livemode check to make testing pass.
 
 ## Supabase Edge Function secrets
 
-Set these secrets in the Toby Supabase project before deploying the edge functions:
+Set these in the Supabase project being deployed (test secrets on the test
+project, live secrets only on production, after test E2E passes):
 
-- `STRIPE_SECRET_KEY`: Stripe secret key for the environment being deployed. Use a test-mode key for initial verification.
-- `STRIPE_PRICE_MONTHLY`: Stripe recurring Price ID for exactly USD 4.99/month.
-- `STRIPE_WEBHOOK_SECRET`: signing secret for the Stripe webhook endpoint.
-- `TOBY_APP_URL`: canonical deployed Toby app URL, with no trailing slash.
+- `STRIPE_SECRET_KEY`: Stripe secret key for that environment/mode. Also
+  used by `stripe-webhook` to re-read subscription state from Stripe.
+- `STRIPE_WEBHOOK_SECRET`: signing secret for that environment's Stripe
+  webhook endpoint.
+- `TOBY_APP_URL`: canonical deployed Toby app URL, no trailing slash.
+- Optional: `STRIPE_PRODUCT_ID` (webhook rejects Plus prices from any other
+  product), `STRIPE_PRICE_MONTHLY_LOOKUP_KEY` /
+  `STRIPE_PRICE_ANNUAL_LOOKUP_KEY` (default `toby_plus_monthly` /
+  `toby_plus_annual`), `ALLOWED_ORIGINS`.
 
-Supabase supplies `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` to Edge Functions.
+Supabase supplies `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and
+`SUPABASE_SERVICE_ROLE_KEY` to Edge Functions.
 
 ## Required database migrations
 
-Apply the Toby migrations in timestamp order, including:
-
-- `20261107120000_accounts_profiles_subscriptions.sql`
-- `20261113000000_toby_profiles.sql`
-- `20261113010000_toby_plus_entitlement.sql`
-- `20261113064355_toby_search_quota_subscription_compat.sql`
-- `20261113064401_secure_toby_quota_function_search_paths.sql`
-- `20261113064750_revoke_unused_get_my_quota_rpc.sql`
-- `20261113064820_restore_authenticated_own_quota_rpc.sql`
-- `20261113065043_secure_invoker_own_quota_lookup.sql`
-- `20261113065247_add_legacy_session_id_default_for_subscriptions.sql`
-- `20261113070000_grant_service_role_unlock_rpcs.sql`
-
-The final migration ensures unpaid/past-due subscriptions revert to the free plan. Canceled subscriptions retain Plus only through their paid period end.
+Apply all migrations in `supabase/migrations/` in timestamp order,
+including `20261208160000_toby_free_searches_no_expiry.sql` (10 free
+searches, no expiry) and
+`20261224010000_checkout_reservations.sql` (per-user checkout reservation
+lease claimed atomically before Stripe, so concurrent monthly+annual
+checkouts cannot both be paid; the Checkout Session `expires_at` is
+aligned to the lease). Migrations are additive; never edit an applied one.
 
 ## Required Stripe webhook events
 
-Configure the Stripe webhook to call:
+Configure the Stripe webhook (same mode as the secret key) to call:
 
 `https://<PROJECT_REF>.supabase.co/functions/v1/stripe-webhook`
 
-Subscribe to:
+Subscribe to exactly the events the handler acts on:
 
 - `checkout.session.completed`
 - `checkout.session.async_payment_succeeded`
 - `customer.subscription.created`
 - `customer.subscription.updated`
 - `customer.subscription.deleted`
+- `charge.refunded`
+- `charge.dispute.created`
+- `charge.dispute.closed`
 
-The webhook must use the same Stripe environment as the checkout secret and price ID. Set its signing secret as `STRIPE_WEBHOOK_SECRET`.
+Without the `charge.*` events, refunds and disputes never reach the
+handler. Set the endpoint signing secret as `STRIPE_WEBHOOK_SECRET`.
 
 ## Deploy these Edge Functions
 
-Deploy:
+- `create-checkout-session` — `verify_jwt = true`
+- `create-customer-portal-session` — `verify_jwt = true`
+- `stripe-webhook` — `verify_jwt = false` (Stripe signature verified
+  inside the handler; Stripe cannot present a Supabase JWT)
+- `search-deals` — `verify_jwt = true`
+- `unlock-deal` — `verify_jwt = true`
+- `claim-license` — `verify_jwt = false` (legacy lifetime-key recovery only)
 
-- `create-checkout-session`
-- `stripe-webhook`
-- `search-deals`
-- `unlock-deal`
-- `claim-license` (legacy lifetime-key recovery only)
-
-Keep JWT verification enabled for `create-checkout-session`, `search-deals`, and `unlock-deal`. Stripe webhook signature verification is handled inside `stripe-webhook`, so its gateway JWT verification remains disabled.
+Apply the checkout-reservations migration **before** deploying a
+`create-checkout-session` build that claims reservations.
 
 ## Test before accepting real payments
 
+In test mode (subject to the livemode-gate limitation above):
+
 1. Register a new test user and complete the required profile.
-2. Confirm the user receives 5 free successful searches per UTC calendar month.
-3. Start Stripe test checkout and confirm the Checkout Session contains the user's Supabase UUID in `client_reference_id` and subscription metadata.
-4. Complete a test payment and confirm the webhook creates/updates that same user's `subscriptions` row.
-5. Confirm the account receives 50 searches per month and can reveal promo codes.
-6. Simulate cancellation and verify Plus remains active only until `current_period_end`.
-7. Simulate `past_due` / `unpaid` and verify the account returns to the free allowance.
-8. Verify another user cannot read or change the first user's profile or subscription.
+2. Confirm the user gets 10 free searches with no expiry.
+3. Monthly checkout ($7.99, test card 4242…): session carries the user's
+   Supabase UUID in `client_reference_id`/metadata, an explicit Stripe
+   customer (never `customer_email`), and an `expires_at` about 35 minutes
+   out. Webhook grants Plus / 50 searches per month; portal opens;
+   cancel-at-period-end keeps Plus until period end.
+4. Annual checkout ($59.99) for a second test user, same checks.
+5. Concurrent monthly+annual attempts for one user: exactly one session is
+   created, the loser gets 409; a same-interval retry returns the open
+   session; an abandoned session blocks the other interval until it
+   expires.
+6. Negatives: cancelled/declined checkout grants nothing; duplicate
+   checkout while subscribed is 409; webhook resend is harmless.
+7. Full refund and opened dispute end/suspend Plus; partial refund does not.
+8. Verify another user cannot read or change the first user's profile,
+   subscription, or checkout reservation.
+
+Local regression checks (no Stripe account needed):
+`npm run check:stripe-billing` and `npm run check:checkout-reservation`.
 
 Do not switch to live Stripe keys until every test passes.
