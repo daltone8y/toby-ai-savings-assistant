@@ -55,6 +55,17 @@ export function isRelevantSearchResult(
     /login|sign\s*in\s*to\s*(?:continue|view)/i,
     /are\s+you\s+a\s+robot|captcha/i,
   ];
+  // Dec 23 live test: news, blogs, aggregator index/listing pages and foreign
+  // coupon pages are not usable deals for a US customer (pillar D advice exempt).
+  if (pillar !== "D") {
+    const url = result.url.toLowerCase();
+    if (/\.(co\.uk|com\.au|ca|de|fr|in)(\/|$)/.test(url) || /groupon\.co\.uk/.test(url)) return false;
+    if (/£|\bUK\b.*\b(codes|deals|offers)\b/i.test(`${title} ${content}`)) return false;
+    if (/\/(news|blog|blogs|article|articles|stories)\//.test(url)) return false;
+    if (/^\d+\s+(verified\s+)?.*(promo codes|coupons|discount codes)/i.test(title)) return false;
+    if (/groupon\.com\/local\//.test(url) || /\/(coupons|promo-codes|discount-codes)\/?$/.test(url)) return false;
+    if (/\b(opens|opening|now open|grand opening)\b/i.test(title) && !/\$|%\s*off|coupon|promo/i.test(combined)) return false;
+  }
   if (junkPatterns.some((pattern) => pattern.test(title) || pattern.test(result.url))) {
     return false;
   }
@@ -94,5 +105,55 @@ export function deduplicateBySourceUrl<T extends { sourceUrl: string }>(items: T
     output.push(item);
   }
 
+  return output;
+}
+
+/** Conversational queries must never consume a search or return deal junk. */
+export function isConversationalQuery(value: string): boolean {
+  const normalized = value.toLowerCase().replace(/[’]/g, "'").replace(/[.,!?;:]+/g, " ").replace(/\s+/g, " ").trim();
+  if (!normalized) return false;
+  // Any shopping intent means it is a real search, even with a greeting.
+  if (/\b(deal|deals|discount|coupon|promo|offer|offers|sale|cheap|price|buy|shop|shopping|find|looking|need|want|restaurant|pizza|dinner|lunch|food|save|savings)\b/.test(normalized)) return false;
+  const stripped = normalized.replace(/\b(toby|buddy|there)\b/g, " ").replace(/\s+/g, " ").trim();
+  return /^(?:hey|hi|hello|yo|howdy|good morning|good afternoon|good evening|good night|what's up|what is up|how are you|how's it going|how is it going|thanks|thank you|who are you|what can you do|are you there|you there)(?:\s+(?:hey|hi|hello|yo|howdy|good morning|good afternoon|good evening|what's up|what is up|how are you|how's it going|how is it going|thanks|thank you))*$/.test(stripped);
+}
+
+export interface OfferLike {
+  sourceUrl: string;
+  businessName?: string;
+  merchant?: string;
+  estimatedSavings?: number;
+  offerType?: string;
+}
+
+function normKey(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+/**
+ * Collapse the same offer repeated across aggregators/social pages, and the
+ * same business listed twice. Distinct offers (different amount or clearly
+ * different title) from one merchant remain.
+ */
+export function deduplicateOffers<T extends OfferLike>(items: T[]): T[] {
+  const byUrl = deduplicateBySourceUrl(items);
+  const seen = new Set<string>();
+  const output: T[] = [];
+  for (const item of byUrl) {
+    const merchant = normKey(item.merchant || "");
+    const title = normKey(item.businessName || "");
+    const amount = item.estimatedSavings != null ? String(item.estimatedSavings) : "";
+    const keys: string[] = [];
+    if (title) keys.push(`title:${title}`);
+    // Same merchant + same dollar amount + same offer type = same coupon
+    // syndicated across Groupon/LivingSocial/etc.
+    if (merchant && amount) keys.push(`offer:${merchant}:${amount}:${normKey(item.offerType || "")}`);
+    // Same business name core (first 4 significant words) = duplicate listing
+    const core = title.split(" ").filter((w) => w.length > 2).slice(0, 4).join(" ");
+    if (core.split(" ").length >= 3) keys.push(`biz:${core}:${amount}`);
+    if (keys.some((k) => seen.has(k))) continue;
+    keys.forEach((k) => seen.add(k));
+    output.push(item);
+  }
   return output;
 }
