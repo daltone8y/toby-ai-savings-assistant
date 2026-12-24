@@ -17,6 +17,7 @@ const indexHtml = read('../index.html');
 const manifest = read('../public/manifest.webmanifest');
 const cors = read('../supabase/functions/_shared/cors.ts');
 const checkout = read('../supabase/functions/create-checkout-session/index.ts');
+const sharedCheckout = read('../supabase/functions/_shared/checkout.ts');
 const webhook = read('../supabase/functions/_shared/webhook-handler.ts');
 
 assert.match(migration, /Toby Free: 5 successful searches per UTC calendar month/);
@@ -82,14 +83,18 @@ assert.match(cors, /https:\/\/tobydigsdeals\.com/);
 assert.match(cors, /https:\/\/feature-personalized-member\.toby-ai-savings-assistant\.pages\.dev/);
 assert.match(cors, /https:\/\/feature-toby-family-beta-trial\.toby-ai-savings-assistant\.pages\.dev/);
 
-assert.match(checkout, /form\.set\("mode", "subscription"\)/);
+// PR #101 moved session creation into _shared/checkout.ts; the entrypoint
+// keeps interval/amount/lookup-key selection and the duplicate block.
+assert.match(sharedCheckout, /form\.set\("mode", "subscription"\)/);
 assert.match(checkout, /expectedAmount = interval === "year" \? 5999 : 799/);
-assert.match(checkout, /price\.lookup_key === lookupKey/);
-assert.match(checkout, /integration_identifier/);
+assert.match(sharedCheckout, /price\.lookup_key === deps\.lookupKey/);
+assert.match(sharedCheckout, /price\.unit_amount === deps\.expectedAmountCents/);
+assert.match(sharedCheckout, /integration_identifier/);
 assert.match(checkout, /toby_plus_annual/);
 assert.match(checkout, /toby_plus_monthly/);
-assert.match(checkout, /billing_interval/);
+assert.match(sharedCheckout, /metadata\[billing_interval\]/);
 assert.match(checkout, /isBlockingSubscription/, 'checkout must block duplicate subscriptions server-side');
+assert.match(sharedCheckout, /isBlockingSubscription/, 'shared checkout must re-check duplicate subscriptions under the reservation');
 assert.match(webhook, /customer\.subscription\.created/);
 assert.match(webhook, /customer\.subscription\.updated/);
 assert.match(webhook, /customer\.subscription\.deleted/);

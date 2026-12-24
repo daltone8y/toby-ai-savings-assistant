@@ -37,7 +37,11 @@ mode before paying with a test card.
 Test-mode events are ignored by default. Only the test project sets
 `STRIPE_ALLOW_TEST_MODE_EVENTS=true` so test events can be processed end
 to end. **Never set that flag in production** — production must keep
-rejecting non-livemode events.
+rejecting non-livemode events. As defence in depth the handler honours
+the flag only when `STRIPE_SECRET_KEY` is itself a test-mode key
+(`sk_test_...`/`rk_test_...`): production holds a live key, so even if
+the flag were set there by mistake, test events would still be ignored.
+A missing or unrecognised key also fails closed (test events ignored).
 
 ## Supabase Edge Function secrets
 
@@ -50,7 +54,8 @@ project, live secrets only on production, after test E2E passes):
   webhook endpoint.
 - `TOBY_APP_URL`: canonical deployed Toby app URL, no trailing slash.
 - `STRIPE_ALLOW_TEST_MODE_EVENTS`: test project only, see above. Leave
-  unset in production.
+  unset in production (and it is inert there anyway unless the secret
+  key is a test-mode key, which it must never be).
 - Optional: `STRIPE_PRODUCT_ID` (webhook rejects Plus prices from any other
   product), `STRIPE_PRICE_MONTHLY_LOOKUP_KEY` /
   `STRIPE_PRICE_ANNUAL_LOOKUP_KEY` (default `toby_plus_monthly` /
