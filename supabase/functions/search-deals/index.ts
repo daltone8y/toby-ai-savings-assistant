@@ -3,7 +3,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { jsonResponse, resolveCors } from "../_shared/cors.ts";
 import { sealJson, getUnlockSecret, type SecretStore } from "../_shared/crypto.ts";
 import { clientIp, consumeRateLimit } from "../_shared/rateLimit.ts";
-import { extractExpirationDate, extractSavings } from "../_shared/extraction.ts";
+import { extractExpirationDate, extractSavings, isExpiredExpirationDate } from "../_shared/extraction.ts";
 import { isRelevantSearchResult, deduplicateBySourceUrl } from "../_shared/searchQuality.ts";
 import {
   canShowExactDistance,
@@ -796,6 +796,8 @@ async function extractDealFromResult(
   }
 
   const expirationDate = extractExpirationDate(content);
+  // Never surface an offer when its explicitly extracted expiration date is in the past.
+  if (isExpiredExpirationDate(expirationDate)) return null;
   const location = detectLocation(result, pillar, zipCode, favoriteStores);
   const area = await assessDealArea(
     content,
