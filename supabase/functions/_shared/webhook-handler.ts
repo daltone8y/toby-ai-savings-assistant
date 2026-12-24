@@ -45,6 +45,20 @@
  *     AND the configured Stripe secret key is itself a test-mode key
  *     (sk_test_/rk_test_). Production holds a live key, so the flag alone
  *     can never let a test event write to production.
+ *   - Duplicate-subscription safeguard: a second active/trialing
+ *     approved-price subscription for a user who already has a different
+ *     active/trialing subscription is auto-cancelled in Stripe and its paid
+ *     charge refunded in full (reason=duplicate); the original subscription
+ *     and its local row are kept untouched. A durable refund hold for the
+ *     duplicate is written BEFORE any Stripe mutation, so a retry after a
+ *     cancel/refund/DB failure completes the remaining steps idempotently
+ *     (already-cancelled / already-refunded are detected from Stripe state,
+ *     and the refund carries a deterministic idempotency key) instead of
+ *     double-refunding or losing the refund. Any Stripe/DB failure is a
+ *     retryable 500 with the event unrecorded. If the incoming subscription
+ *     is OLDER than the stored one (out-of-order delivery), the stored newer
+ *     subscription is the duplicate that is cancelled/refunded and the
+ *     older original is kept.
  */
 
 import { generateLicenseKey, isPaidSession, verifyStripeSignature } from "./stripe.ts";
@@ -401,12 +415,388 @@ async function cancelStripeSubscription(
   throw new RetryableError(`stripe subscription cancel failed (${response.status})`);
 }
 
+// ------------------------------------------- duplicate-subscription safeguard
+
+/** Active-equivalent: a live subscription that entitles / will bill. */
+function isActiveLike(status: unknown): boolean {
+  const s = typeof status === "string" ? status.toLowerCase() : "";
+  return s === "active" || s === "trialing";
+}
+
+interface DuplicateCharge {
+  chargeId: string | null;
+  paymentIntentId: string | null;
+  invoiceId: string | null;
+  /** Charge amount in cents (0 when nothing was paid). */
+  amountCents: number;
+  amountRefundedCents: number;
+  currency: string | null;
+  paid: boolean;
+}
+
+async function chargeDetails(
+  doFetch: typeof fetch,
+  deps: WebhookDeps,
+  chargeId: string,
+  expectedCustomerId: string | null,
+  expectedInvoiceId: string | null,
+): Promise<DuplicateCharge> {
+  const charge = await stripeGet(doFetch, deps, `charges/${encodeURIComponent(chargeId)}`);
+  if (str(charge.id) !== chargeId) {
+    throw new RetryableError("stripe retrieve returned a different charge");
+  }
+  const customerId = idOf(charge.customer);
+  if (expectedCustomerId && customerId && customerId !== expectedCustomerId) {
+    throw new RetryableError("duplicate charge customer mismatch");
+  }
+  const invoiceId = idOf(charge.invoice);
+  if (expectedInvoiceId && invoiceId && invoiceId !== expectedInvoiceId) {
+    throw new RetryableError("duplicate charge invoice mismatch");
+  }
+  const amount = typeof charge.amount === "number" ? charge.amount : 0;
+  const refunded = typeof charge.amount_refunded === "number" ? charge.amount_refunded : 0;
+  return {
+    chargeId,
+    paymentIntentId: idOf(charge.payment_intent),
+    invoiceId: expectedInvoiceId ?? invoiceId,
+    amountCents: amount,
+    amountRefundedCents: refunded,
+    currency: str(charge.currency),
+    paid: amount > 0,
+  };
+}
+
+/** Charge / PaymentIntent ids carried by an invoice (old and new shapes). */
+function invoicePaymentIds(
+  invoice: Record<string, unknown>,
+): { chargeId: string | null; paymentIntentId: string | null } {
+  let chargeId = idOf(invoice.charge);
+  let paymentIntentId = idOf(invoice.payment_intent);
+  const payments = invoice.payments as { data?: Array<Record<string, unknown>> } | undefined;
+  for (const entry of payments?.data ?? []) {
+    const payment = (entry.payment ?? entry) as Record<string, unknown>;
+    chargeId ??= idOf(payment.charge);
+    paymentIntentId ??= idOf(payment.payment_intent);
+  }
+  return { chargeId, paymentIntentId };
+}
+
+/**
+ * Resolve the paid charge behind the duplicate subscription's latest
+ * invoice: subscription -> latest_invoice -> charge (or PaymentIntent ->
+ * latest_charge). A paid invoice whose charge cannot be resolved is a
+ * retryable failure, never a silent cancel-without-refund. An unpaid
+ * invoice (nothing captured) resolves as paid=false: cancel only.
+ */
+async function resolveDuplicateCharge(
+  doFetch: typeof fetch,
+  deps: WebhookDeps,
+  target: StripeSubscriptionLike,
+  targetId: string,
+): Promise<DuplicateCharge> {
+  const targetCustomerId = idOf(target.customer);
+  let invoice: Record<string, unknown> | null = null;
+  const latestInvoice = target.latest_invoice;
+  const latestInvoiceId = idOf(latestInvoice);
+  if (latestInvoice && typeof latestInvoice === "object") {
+    invoice = latestInvoice as Record<string, unknown>;
+  } else if (latestInvoiceId) {
+    invoice = await stripeGet(
+      doFetch,
+      deps,
+      `invoices/${encodeURIComponent(latestInvoiceId)}`,
+    );
+    if (str(invoice.id) !== latestInvoiceId) {
+      throw new RetryableError("stripe retrieve returned a different invoice");
+    }
+  } else {
+    // No latest_invoice on the subscription object: list its invoices and
+    // take the newest paid one, if any.
+    const list = await stripeGet(
+      doFetch,
+      deps,
+      `invoices?subscription=${encodeURIComponent(targetId)}&limit=5`,
+    );
+    const data = Array.isArray(list.data) ? list.data as Array<Record<string, unknown>> : [];
+    invoice = data.find((inv) =>
+      inv.status === "paid" ||
+      (typeof inv.amount_paid === "number" && inv.amount_paid > 0)
+    ) ?? data[0] ?? null;
+  }
+
+  if (!invoice) {
+    return {
+      chargeId: null, paymentIntentId: null, invoiceId: null,
+      amountCents: 0, amountRefundedCents: 0, currency: null, paid: false,
+    };
+  }
+  const invoiceId = str(invoice.id);
+  const invoiceSubscriptionId = subscriptionOfInvoice(invoice);
+  if (invoiceSubscriptionId && invoiceSubscriptionId !== targetId) {
+    throw new RetryableError("duplicate invoice subscription mismatch");
+  }
+  const invoiceCustomerId = idOf(invoice.customer);
+  if (targetCustomerId && invoiceCustomerId && invoiceCustomerId !== targetCustomerId) {
+    throw new RetryableError("duplicate invoice customer mismatch");
+  }
+  const amountPaid = typeof invoice.amount_paid === "number" ? invoice.amount_paid : 0;
+  const { chargeId, paymentIntentId } = invoicePaymentIds(invoice);
+
+  if (chargeId) {
+    return chargeDetails(doFetch, deps, chargeId, targetCustomerId, invoiceId);
+  }
+  if (paymentIntentId) {
+    const intent = await stripeGet(
+      doFetch,
+      deps,
+      `payment_intents/${encodeURIComponent(paymentIntentId)}?expand[]=latest_charge`,
+    );
+    if (str(intent.id) !== paymentIntentId) {
+      throw new RetryableError("stripe retrieve returned a different payment intent");
+    }
+    const latestCharge = intent.latest_charge;
+    const latestChargeId = idOf(latestCharge);
+    if (latestChargeId) {
+      return chargeDetails(doFetch, deps, latestChargeId, targetCustomerId, invoiceId);
+    }
+    if (intent.status === "succeeded" || amountPaid > 0 || invoice.status === "paid") {
+      // Paid, but no charge object to inspect: refund by PaymentIntent.
+      // The deterministic idempotency key prevents a double refund.
+      const amount = typeof intent.amount_received === "number"
+        ? intent.amount_received
+        : (typeof intent.amount === "number" ? intent.amount : amountPaid);
+      return {
+        chargeId: null, paymentIntentId, invoiceId,
+        amountCents: amount, amountRefundedCents: 0,
+        currency: str(intent.currency) ?? str(invoice.currency), paid: amount > 0,
+      };
+    }
+    return {
+      chargeId: null, paymentIntentId, invoiceId,
+      amountCents: 0, amountRefundedCents: 0,
+      currency: str(invoice.currency), paid: false,
+    };
+  }
+  if (amountPaid > 0 || invoice.status === "paid") {
+    throw new RetryableError("duplicate invoice charge unresolved");
+  }
+  return {
+    chargeId: null, paymentIntentId: null, invoiceId,
+    amountCents: 0, amountRefundedCents: 0,
+    currency: str(invoice.currency), paid: false,
+  };
+}
+
+/**
+ * Refund the duplicate's remaining paid amount in full. Deterministic
+ * idempotency key per duplicate+charge+amount, so concurrent or retried
+ * deliveries cannot double-refund. Already-fully-refunded is success.
+ * Returns cents refunded by this call.
+ */
+async function refundDuplicateCharge(
+  doFetch: typeof fetch,
+  deps: WebhookDeps,
+  args: {
+    userId: string;
+    keptSubscriptionId: string;
+    duplicateSubscriptionId: string;
+    charge: DuplicateCharge;
+  },
+): Promise<number> {
+  const remaining = args.charge.amountCents - args.charge.amountRefundedCents;
+  if (!args.charge.paid || remaining <= 0) return 0;
+  if (!deps.stripeSecretKey) {
+    throw new RetryableError("stripe secret key not configured");
+  }
+  const form = new URLSearchParams();
+  if (args.charge.chargeId) form.set("charge", args.charge.chargeId);
+  else if (args.charge.paymentIntentId) form.set("payment_intent", args.charge.paymentIntentId);
+  else throw new RetryableError("duplicate invoice charge unresolved");
+  form.set("amount", String(remaining));
+  form.set("reason", "duplicate");
+  form.set("metadata[toby_duplicate_subscription]", args.duplicateSubscriptionId);
+  form.set("metadata[toby_kept_subscription]", args.keptSubscriptionId);
+  form.set("metadata[user_id]", args.userId);
+
+  let response: Response;
+  try {
+    response = await doFetch("https://api.stripe.com/v1/refunds", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${deps.stripeSecretKey}`,
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Idempotency-Key":
+          `toby-duplicate-refund-${args.duplicateSubscriptionId}-${
+            args.charge.chargeId ?? args.charge.paymentIntentId
+          }-${remaining}`,
+      },
+      body: form.toString(),
+    });
+  } catch {
+    throw new RetryableError("stripe duplicate refund failed");
+  }
+  if (response.ok) {
+    const body = await response.json().catch(() => null) as
+      | { amount?: unknown }
+      | null;
+    return typeof body?.amount === "number" ? body.amount : remaining;
+  }
+  const text = await response.text().catch(() => "");
+  if (response.status === 400 && text.includes("already_refunded")) return 0;
+  throw new RetryableError(`stripe duplicate refund failed (${response.status})`);
+}
+
+/** Record the resolved charge/amount on the duplicate's active hold(s). */
+async function updateDuplicateHold(
+  doFetch: typeof fetch,
+  deps: WebhookDeps,
+  duplicateSubscriptionId: string,
+  charge: DuplicateCharge,
+  totalRefundedCents: number,
+): Promise<void> {
+  await dbWrite(
+    doFetch,
+    deps,
+    `stripe_billing_holds?stripe_subscription_id=eq.${
+      encodeURIComponent(duplicateSubscriptionId)
+    }&status=eq.active`,
+    "PATCH",
+    {
+      stripe_charge_id: charge.chargeId,
+      amount_cents: totalRefundedCents,
+      currency: charge.currency ?? "usd",
+      updated_at: new Date(deps.nowMs ?? Date.now()).toISOString(),
+    },
+  );
+}
+
+interface DuplicateParty {
+  object: StripeSubscriptionLike;
+  described: SubscriptionRow;
+  interval: "month" | "year";
+}
+
+/**
+ * Cancel + refund the duplicate, keep the original.
+ *
+ * Order is deliberate for retry safety: durable hold first (log + blocks
+ * the duplicate ever granting Plus), then Stripe cancel, then resolve and
+ * refund the paid charge, then -- only when the keeper is the incoming
+ * subscription -- write the keeper row. Every failure throws
+ * RetryableError, so the event returns 500 unrecorded and Stripe retries;
+ * the retry re-enters via the pending hold and skips steps Stripe state
+ * shows are already done (cancelled / fully refunded).
+ */
+async function remediateDuplicateSubscription(
+  doFetch: typeof fetch,
+  deps: WebhookDeps,
+  ctx: EventContext,
+  args: {
+    userId: string;
+    keeper: DuplicateParty;
+    duplicate: DuplicateParty;
+    keeperIsIncoming: boolean;
+    record: WebhookResult["record"];
+  },
+): Promise<WebhookResult> {
+  const keptId = args.keeper.described.stripe_subscription_id as string;
+  const duplicateId = args.duplicate.described.stripe_subscription_id as string;
+
+  const existingHold = await fetchActiveHold(doFetch, deps, duplicateId);
+  if (!existingHold) {
+    await upsertHold(doFetch, deps, {
+      user_id: args.userId,
+      stripe_customer_id: args.duplicate.described.stripe_customer_id,
+      stripe_subscription_id: duplicateId,
+      stripe_charge_id: null,
+      stripe_dispute_id: null,
+      reason: "refund",
+      status: "active",
+      event_id: ctx.id,
+      event_created: ctx.created,
+      amount_cents: APPROVED_PLUS_AMOUNT_CENTS[args.duplicate.interval],
+      currency: "usd",
+    });
+  }
+
+  const duplicateStatus = typeof args.duplicate.object.status === "string"
+    ? args.duplicate.object.status.toLowerCase()
+    : "";
+  if (duplicateStatus !== "canceled" && duplicateStatus !== "cancelled" &&
+      duplicateStatus !== "incomplete_expired") {
+    await cancelStripeSubscription(doFetch, deps, duplicateId);
+  }
+
+  const charge = await resolveDuplicateCharge(
+    doFetch,
+    deps,
+    args.duplicate.object,
+    duplicateId,
+  );
+  await updateDuplicateHold(
+    doFetch,
+    deps,
+    duplicateId,
+    charge,
+    charge.amountRefundedCents,
+  );
+  const refundedNow = await refundDuplicateCharge(doFetch, deps, {
+    userId: args.userId,
+    keptSubscriptionId: keptId,
+    duplicateSubscriptionId: duplicateId,
+    charge,
+  });
+  const totalRefunded = charge.amountRefundedCents + refundedNow;
+  if (refundedNow > 0) {
+    await updateDuplicateHold(doFetch, deps, duplicateId, charge, totalRefunded);
+  }
+
+  if (args.keeperIsIncoming) {
+    const periodEndMs = args.keeper.described.current_period_end
+      ? Date.parse(args.keeper.described.current_period_end)
+      : null;
+    await upsertSubscription(doFetch, deps, {
+      ...args.keeper.described,
+      user_id: args.userId,
+      billing_interval: args.keeper.interval,
+      plan: entitlementPlan(
+        args.keeper.described.status,
+        periodEndMs,
+        deps.nowMs ?? Date.now(),
+      ),
+    });
+  }
+
+  console.error("stripe-webhook: duplicate subscription cancelled and refunded", {
+    user_id: args.userId,
+    kept_subscription: keptId,
+    duplicate_subscription: duplicateId,
+    charge: charge.chargeId,
+    refunded_cents: refundedNow,
+    total_refunded_cents: totalRefunded,
+  });
+  return {
+    status: 200,
+    body: {
+      received: true,
+      action: "duplicate_subscription_cancelled_refunded",
+      kept_subscription: keptId,
+      cancelled_subscription: duplicateId,
+      refunded_cents: refundedNow,
+      total_refunded_cents: totalRefunded,
+    },
+    record: args.record,
+  };
+}
+
 // ------------------------------------------------------- subscription sync
 
 interface StripeSubscriptionLike {
   id?: unknown;
   customer?: unknown;
   status?: unknown;
+  created?: unknown;
+  latest_invoice?: unknown;
   current_period_end?: unknown;
   cancel_at_period_end?: unknown;
   metadata?: { user_id?: unknown } | undefined;
@@ -530,6 +920,7 @@ async function handleSubscriptionCheckout(
 async function handleSubscriptionEvent(
   doFetch: typeof fetch,
   deps: WebhookDeps,
+  ctx: EventContext,
   eventType: string,
   payload: StripeSubscriptionLike,
 ): Promise<WebhookResult> {
@@ -595,22 +986,135 @@ async function handleSubscriptionEvent(
   }
 
   // Duplicate-subscription guard: a second subscription must not overwrite
-  // the row of a first subscription that is still blocking/entitling. The
-  // duplicate needs cancelling in Stripe, not a silent row swap. A refunded/
-  // disputed first subscription is NOT blocking, so resubscribing with a new
-  // subscription id after a refund is allowed through here.
+  // the row of a first subscription that is still blocking/entitling. A
+  // refunded/disputed first subscription is NOT blocking, so resubscribing
+  // with a new subscription id after a refund is allowed through here.
+  //
+  // Auto-cancel+refund safeguard: when BOTH subscriptions are
+  // active/trialing and the incoming one is at an approved Plus price, the
+  // duplicate (newest; the incoming one unless out-of-order delivery made
+  // the stored one newer) is cancelled in Stripe and its paid charge
+  // refunded, keeping the original. A pending refund hold for either side
+  // re-enters remediation on retry even after the duplicate is cancelled.
+  // Anything else (unapproved price, original past_due/incomplete/unpaid/
+  // paused, duplicate not active with no pending hold) keeps the previous
+  // behaviour: ignore the duplicate, never swap the row, never refund --
+  // those need a human, not an automatic refund of a possibly-legitimate
+  // replacement subscription.
   if (existing?.stripe_subscription_id &&
       existing.stripe_subscription_id !== subscriptionId) {
     const existingEnd = existing.current_period_end
       ? Date.parse(existing.current_period_end)
       : null;
     if (isBlockingSubscription(existing.status, existingEnd, deps.nowMs ?? Date.now())) {
-      console.error("stripe-webhook: duplicate subscription ignored", {
-        user_id: userId,
-        existing_subscription: existing.stripe_subscription_id,
-        duplicate_subscription: subscriptionId,
+      const incomingVerdict = validatePlusItems(object.items?.data, {
+        expectedProductId: deps.expectedProductId ?? null,
       });
-      return { status: 200, body: { received: true, ignored: "duplicate_subscription" }, record };
+      const ignoreDuplicate = (): WebhookResult => {
+        console.error("stripe-webhook: duplicate subscription ignored", {
+          user_id: userId,
+          existing_subscription: existing?.stripe_subscription_id,
+          duplicate_subscription: subscriptionId,
+        });
+        return {
+          status: 200,
+          body: { received: true, ignored: "duplicate_subscription" },
+          record,
+        };
+      };
+      if (!incomingVerdict.ok || !incomingVerdict.interval ||
+          !isActiveLike(existing.status)) {
+        return ignoreDuplicate();
+      }
+      const incomingHold = isActiveLike(described.status)
+        ? null
+        : await fetchActiveHold(doFetch, deps, subscriptionId);
+      if (!isActiveLike(described.status) && !incomingHold) {
+        return ignoreDuplicate();
+      }
+      if (!deps.stripeSecretKey) {
+        // Cancelling/refunding is impossible without the key; acking would
+        // permanently lose the remediation, so this is retryable.
+        throw new RetryableError("stripe secret key not configured");
+      }
+      // Re-read the stored subscription: the local row may be stale (the
+      // original already cancelled in Stripe, its deleted event not yet
+      // processed), in which case the incoming subscription is a legitimate
+      // resubscribe, not a duplicate to refund.
+      let original: StripeSubscriptionLike | null = null;
+      try {
+        original = await freshSubscription(
+          doFetch,
+          deps,
+          existing.stripe_subscription_id,
+          { id: existing.stripe_subscription_id },
+        );
+      } catch (error) {
+        if (error instanceof RetryableError && error.message.includes("(404)")) {
+          original = null; // gone in Stripe: fall through as resubscribe
+        } else {
+          throw error;
+        }
+      }
+      if (original) {
+        const originalDescribed = describeSubscription(original);
+        const existingHold = await fetchActiveHold(
+          doFetch,
+          deps,
+          existing.stripe_subscription_id,
+        );
+        if (!originalDescribed?.stripe_subscription_id) return ignoreDuplicate();
+        if (!isActiveLike(originalDescribed.status) && !incomingHold && !existingHold) {
+          const originalStatus = originalDescribed.status.toLowerCase();
+          if (originalStatus === "canceled" || originalStatus === "cancelled" ||
+              originalStatus === "incomplete_expired") {
+            // Stale stored row; fall through to normal handling below,
+            // which stores the incoming subscription as the resubscribe.
+          } else {
+            return ignoreDuplicate();
+          }
+        } else {
+          const originalVerdict = validatePlusItems(original.items?.data, {
+            expectedProductId: deps.expectedProductId ?? null,
+          });
+          if (!originalVerdict.ok || !originalVerdict.interval) {
+            return ignoreDuplicate();
+          }
+          const incomingParty: DuplicateParty = {
+            object,
+            described,
+            interval: incomingVerdict.interval,
+          };
+          const originalParty: DuplicateParty = {
+            object: original,
+            described: originalDescribed,
+            interval: originalVerdict.interval,
+          };
+          // Which side is the duplicate? A pending hold names it. Otherwise
+          // the newest by Stripe `created` is the duplicate and the older
+          // original is kept, whichever arrived first. Equal/missing
+          // timestamps keep the stored subscription (first seen).
+          const incomingCreated = typeof object.created === "number"
+            ? object.created
+            : null;
+          const originalCreated = typeof original.created === "number"
+            ? original.created
+            : null;
+          const duplicateIsIncoming = incomingHold
+            ? true
+            : existingHold
+            ? false
+            : !(incomingCreated !== null && originalCreated !== null &&
+              incomingCreated < originalCreated);
+          return remediateDuplicateSubscription(doFetch, deps, ctx, {
+            userId,
+            keeper: duplicateIsIncoming ? originalParty : incomingParty,
+            duplicate: duplicateIsIncoming ? incomingParty : originalParty,
+            keeperIsIncoming: !duplicateIsIncoming,
+            record,
+          });
+        }
+      }
     }
   }
 
@@ -869,6 +1373,7 @@ async function handleChargeEvent(
       const result = await handleSubscriptionEvent(
         doFetch,
         deps,
+        ctx,
         "customer.subscription.updated",
         { id: subscriptionId, metadata: { user_id: existing.user_id } },
       );
@@ -1020,7 +1525,9 @@ async function recordEvent(
     stripe_subscription_id: result.record?.stripeSubscriptionId ?? null,
     stripe_customer_id: result.record?.stripeCustomerId ?? null,
     stripe_object_id: result.record?.stripeObjectId ?? null,
-    outcome: typeof result.body.ignored === "string"
+    outcome: typeof result.body.action === "string"
+      ? result.body.action
+      : typeof result.body.ignored === "string"
       ? result.body.ignored
       : (typeof result.body.plan === "string" ? `plan_${result.body.plan}` : "processed"),
   }]);
@@ -1099,6 +1606,7 @@ export async function handleStripeWebhook(
       result = await handleSubscriptionEvent(
         doFetch,
         deps,
+        ctx,
         ctx.type,
         object as StripeSubscriptionLike,
       );
