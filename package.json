@@ -19,7 +19,8 @@
     "check:geo": "npx --yes tsx@4.20.6 scripts/check-geo.ts",
     "check:search-quality": "npx --yes tsx@4.20.6 scripts/check-search-quality.ts",
     "check:pwa": "node scripts/check-pwa.mjs",
-    "check:stripe-billing": "npx --yes tsx@4.20.6 scripts/check-stripe-billing.ts"
+    "check:stripe-billing": "npx --yes tsx@4.20.6 scripts/check-stripe-billing.ts",
+    "check:checkout-reservation": "npx --yes tsx@4.20.6 scripts/check-checkout-reservation.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.57.4",
