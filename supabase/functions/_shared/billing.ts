@@ -58,12 +58,17 @@ export function isBlockingSubscription(
 
 /**
  * Plan to store for a validated Plus subscription in this status.
- * Only active/trialing/past_due (grace while Stripe retries the card) and
- * cancelled-inside-the-paid-period keep Plus. Everything else
- * (incomplete, incomplete_expired, unpaid, paused, refunded, disputed, ...)
- * is stored as free so the DB effective_plan() cannot grant Plus from a
- * future current_period_end alone. Stripe ids/status are still recorded so
- * checkout blocking and the portal keep working.
+ *
+ * past_due policy (aligned stored vs effective): past_due is the grace
+ * window while Stripe retries the card, and it keeps Plus ONLY inside the
+ * paid period. At/after current_period_end a past_due subscription is free.
+ * The database effective_plan() implements exactly the same rule, so the
+ * stored plan and the effective plan cannot disagree about past_due.
+ * Cancelled-inside-the-paid-period likewise keeps Plus until period end.
+ * Everything else (incomplete, incomplete_expired, unpaid, paused,
+ * refunded, disputed, ...) is stored as free so effective_plan() cannot
+ * grant Plus from a future current_period_end alone. Stripe ids/status are
+ * still recorded so checkout blocking and the portal keep working.
  */
 export function entitlementPlan(
   status: unknown,
@@ -71,8 +76,8 @@ export function entitlementPlan(
   nowMs: number = Date.now(),
 ): "plus" | "free" {
   const s = norm(status);
-  if (s === "active" || s === "trialing" || s === "past_due") return "plus";
-  if ((s === "canceled" || s === "cancelled") &&
+  if (s === "active" || s === "trialing") return "plus";
+  if ((s === "past_due" || s === "canceled" || s === "cancelled") &&
       typeof currentPeriodEndMs === "number" &&
       Number.isFinite(currentPeriodEndMs) &&
       currentPeriodEndMs > nowMs) {

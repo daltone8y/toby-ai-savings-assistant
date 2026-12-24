@@ -16,6 +16,32 @@
  *
  *   2. One-time payments (the legacy unlock). Still issues a license key so any
  *      buyer who already paid keeps working.
+ *
+ * Reliability / refund rules (Stripe fixes 1+3+4):
+ *   - A full refund or opened dispute writes a durable row in
+ *     `stripe_billing_holds` keyed to that Stripe subscription. Later
+ *     `customer.subscription.updated`/`deleted` events for the SAME
+ *     subscription cannot restore Plus while the hold is active; a genuinely
+ *     new subscription (different id, e.g. resubscribe) is not held.
+ *   - A full refund also cancels the Stripe subscription so it cannot renew
+ *     and re-grant Plus. A dispute closed as lost cancels too; a dispute
+ *     closed as won releases the dispute hold and re-reads the subscription.
+ *   - Real Stripe dispute objects carry `charge`/`payment_intent`, NOT
+ *     `customer`. Disputes (and refunds) are resolved charge -> invoice ->
+ *     subscription/customer, with linkage checked against the stored row so
+ *     a charge for an old subscription cannot downgrade a newer one.
+ *   - Every processed event id is recorded in `stripe_webhook_events`
+ *     AFTER successful processing: exact replays are deduped, and the
+ *     per-subscription `event_created` watermark makes stale subscription
+ *     events no-ops. A 500 is never recorded, so Stripe's retry reprocesses.
+ *   - Stripe re-read failures and database READ failures are retryable 500s,
+ *     never a silent fallback to a stale payload or a 200 "unmatched" that
+ *     would permanently lose a grant/removal.
+ *   - past_due keeps Plus only inside the paid period (card-retry grace);
+ *     stored plan (billing.ts) and DB effective_plan() implement the same
+ *     rule.
+ *   - Test-mode events are ignored unless `allowTestModeEvents` is set
+ *     (STRIPE_ALLOW_TEST_MODE_EVENTS=true, test project only, default off).
  */
 
 import { generateLicenseKey, isPaidSession, verifyStripeSignature } from "./stripe.ts";
@@ -40,6 +66,12 @@ export const SUBSCRIPTION_EVENTS: ReadonlySet<string> = new Set([
   "customer.subscription.deleted",
 ]);
 
+export const CHARGE_EVENTS: ReadonlySet<string> = new Set([
+  "charge.refunded",
+  "charge.dispute.created",
+  "charge.dispute.closed",
+]);
+
 const MAX_KEY_ATTEMPTS = 5;
 const MAX_REDEMPTIONS = 25;
 
@@ -50,13 +82,21 @@ export interface WebhookDeps {
   serviceRoleKey: string;
   webhookSecret: string;
   /**
-   * Optional Stripe secret key. When set, subscription state is re-read from
-   * Stripe instead of trusting the event payload, so out-of-order or replayed
-   * events converge on Stripe's current state. Never logged.
+   * Stripe secret key. Required in production: subscription/charge/invoice
+   * state is re-read from Stripe instead of trusting the event payload, a
+   * full refund cancels the Stripe subscription, and disputes are resolved
+   * via their charge. A failed re-read is a retryable 500, never a silent
+   * fallback. Never logged.
    */
   stripeSecretKey?: string;
   /** Optional expected Stripe product id for Toby Plus prices. */
   expectedProductId?: string | null;
+  /**
+   * Allow non-livemode (test) events to be processed. Default false so a
+   * test event can never write to production. Set ONLY on the isolated test
+   * project (STRIPE_ALLOW_TEST_MODE_EVENTS=true) for test-mode E2E.
+   */
+  allowTestModeEvents?: boolean;
   /** Injectable for tests; defaults to global fetch. */
   fetchImpl?: typeof fetch;
   /** Injectable clock for replay-window tests. */
@@ -68,6 +108,18 @@ export interface WebhookDeps {
 export interface WebhookResult {
   status: number;
   body: Record<string, unknown>;
+  /** Internal linkage recorded in stripe_webhook_events; never sent out. */
+  record?: {
+    stripeSubscriptionId?: string | null;
+    stripeCustomerId?: string | null;
+    stripeObjectId?: string | null;
+  };
+}
+
+interface EventContext {
+  id: string | null;
+  type: string;
+  created: number | null;
 }
 
 interface SubscriptionRow {
@@ -82,12 +134,24 @@ interface SubscriptionRow {
   cancel_at_period_end: boolean;
 }
 
+/** A failure Stripe should retry: 500, and the event is NOT recorded. */
+class RetryableError extends Error {}
+
 function failure(message: string, status: number): WebhookResult {
   return { status, body: { error: message } };
 }
 
 function str(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+/** Stripe linkage fields are either an id string or an expanded object. */
+function idOf(value: unknown): string | null {
+  if (typeof value === "string" && value.length > 0) return value;
+  if (value && typeof value === "object") {
+    return str((value as { id?: unknown }).id);
+  }
+  return null;
 }
 
 function asUuid(value: unknown): string | null {
@@ -110,6 +174,217 @@ function toIso(value: unknown): string | null {
 function intervalOf(value: unknown): "month" | "year" | null {
   return value === "month" || value === "year" ? value : null;
 }
+
+// ------------------------------------------------------------ DB access
+// Every read/write failure throws RetryableError. Acking a transient DB or
+// Stripe failure with 200 permanently loses the grant/removal it carried.
+
+function dbHeaders(deps: WebhookDeps): Record<string, string> {
+  return {
+    apikey: deps.serviceRoleKey,
+    Authorization: `Bearer ${deps.serviceRoleKey}`,
+    Accept: "application/json",
+  };
+}
+
+async function dbGet(
+  doFetch: typeof fetch,
+  deps: WebhookDeps,
+  path: string,
+): Promise<Array<Record<string, unknown>>> {
+  let response: Response;
+  try {
+    response = await doFetch(`${deps.supabaseUrl}/rest/v1/${path}`, {
+      headers: dbHeaders(deps),
+    });
+  } catch {
+    throw new RetryableError("database read failed");
+  }
+  if (!response.ok) throw new RetryableError(`database read failed (${response.status})`);
+  const rows = await response.json().catch(() => null);
+  if (!Array.isArray(rows)) throw new RetryableError("database read returned non-array");
+  return rows as Array<Record<string, unknown>>;
+}
+
+async function dbWrite(
+  doFetch: typeof fetch,
+  deps: WebhookDeps,
+  path: string,
+  method: "POST" | "PATCH",
+  body: unknown,
+): Promise<void> {
+  let response: Response;
+  try {
+    response = await doFetch(`${deps.supabaseUrl}/rest/v1/${path}`, {
+      method,
+      headers: {
+        ...dbHeaders(deps),
+        "Content-Type": "application/json",
+        Prefer: "resolution=merge-duplicates,return=minimal",
+      },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new RetryableError("database write failed");
+  }
+  if (!response.ok) throw new RetryableError(`database write failed (${response.status})`);
+}
+
+interface ExistingRow {
+  user_id: string;
+  plan: string | null;
+  status: string | null;
+  price_id: string | null;
+  billing_interval: string | null;
+  stripe_customer_id: string | null;
+  stripe_subscription_id: string | null;
+  current_period_end: string | null;
+}
+
+const ROW_SELECT =
+  "user_id,plan,status,price_id,billing_interval,stripe_customer_id,stripe_subscription_id,current_period_end";
+
+async function fetchExistingRow(
+  doFetch: typeof fetch,
+  deps: WebhookDeps,
+  filter: string,
+): Promise<ExistingRow | null> {
+  const rows = await dbGet(
+    doFetch,
+    deps,
+    `subscriptions?select=${ROW_SELECT}&${filter}&limit=1`,
+  );
+  const row = rows[0] as unknown as ExistingRow | undefined;
+  return row?.user_id ? row : null;
+}
+
+async function upsertSubscription(
+  doFetch: typeof fetch,
+  deps: WebhookDeps,
+  row: SubscriptionRow,
+): Promise<void> {
+  await dbWrite(doFetch, deps, "subscriptions?on_conflict=user_id", "POST", [
+    { ...row, updated_at: new Date(deps.nowMs ?? Date.now()).toISOString() },
+  ]);
+}
+
+// --------------------------------------------------------- billing holds
+
+interface BillingHold {
+  user_id: string;
+  stripe_customer_id: string | null;
+  stripe_subscription_id: string | null;
+  stripe_charge_id: string | null;
+  stripe_dispute_id: string | null;
+  reason: "refund" | "dispute";
+  status: "active" | "released";
+  event_id: string | null;
+  event_created: number | null;
+  amount_cents: number | null;
+  currency: string | null;
+}
+
+async function fetchActiveHold(
+  doFetch: typeof fetch,
+  deps: WebhookDeps,
+  subscriptionId: string,
+): Promise<BillingHold | null> {
+  const rows = await dbGet(
+    doFetch,
+    deps,
+    `stripe_billing_holds?select=*&stripe_subscription_id=eq.${
+      encodeURIComponent(subscriptionId)
+    }&status=eq.active&order=created_at.asc&limit=1`,
+  );
+  return (rows[0] as unknown as BillingHold | undefined) ?? null;
+}
+
+async function upsertHold(
+  doFetch: typeof fetch,
+  deps: WebhookDeps,
+  hold: BillingHold,
+): Promise<void> {
+  // on_conflict=event_id: a retried delivery re-upserts the same hold.
+  await dbWrite(doFetch, deps, "stripe_billing_holds?on_conflict=event_id", "POST", [
+    { ...hold, updated_at: new Date(deps.nowMs ?? Date.now()).toISOString() },
+  ]);
+}
+
+async function releaseDisputeHolds(
+  doFetch: typeof fetch,
+  deps: WebhookDeps,
+  disputeId: string,
+): Promise<void> {
+  await dbWrite(
+    doFetch,
+    deps,
+    `stripe_billing_holds?stripe_dispute_id=eq.${
+      encodeURIComponent(disputeId)
+    }&status=eq.active`,
+    "PATCH",
+    {
+      status: "released",
+      released_at: new Date(deps.nowMs ?? Date.now()).toISOString(),
+      release_reason: "dispute_won",
+      updated_at: new Date(deps.nowMs ?? Date.now()).toISOString(),
+    },
+  );
+}
+
+// ------------------------------------------------------------ Stripe API
+
+async function stripeGet(
+  doFetch: typeof fetch,
+  deps: WebhookDeps,
+  path: string,
+): Promise<Record<string, unknown>> {
+  if (!deps.stripeSecretKey) {
+    throw new RetryableError("stripe secret key not configured");
+  }
+  let response: Response;
+  try {
+    response = await doFetch(`https://api.stripe.com/v1/${path}`, {
+      headers: { Authorization: `Bearer ${deps.stripeSecretKey}` },
+    });
+  } catch {
+    throw new RetryableError("stripe retrieve failed");
+  }
+  if (!response.ok) {
+    throw new RetryableError(`stripe retrieve failed (${response.status})`);
+  }
+  const body = await response.json().catch(() => null);
+  if (!body || typeof body !== "object") {
+    throw new RetryableError("stripe retrieve returned invalid JSON");
+  }
+  return body as Record<string, unknown>;
+}
+
+/** Cancel immediately (not at period end). Already-gone is success. */
+async function cancelStripeSubscription(
+  doFetch: typeof fetch,
+  deps: WebhookDeps,
+  subscriptionId: string,
+): Promise<void> {
+  if (!deps.stripeSecretKey) {
+    throw new RetryableError("stripe secret key not configured");
+  }
+  let response: Response;
+  try {
+    response = await doFetch(
+      `https://api.stripe.com/v1/subscriptions/${encodeURIComponent(subscriptionId)}`,
+      {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${deps.stripeSecretKey}` },
+      },
+    );
+  } catch {
+    throw new RetryableError("stripe subscription cancel failed");
+  }
+  if (response.ok || response.status === 404) return;
+  throw new RetryableError(`stripe subscription cancel failed (${response.status})`);
+}
+
+// ------------------------------------------------------- subscription sync
 
 interface StripeSubscriptionLike {
   id?: unknown;
@@ -149,7 +424,7 @@ function describeSubscription(object: StripeSubscriptionLike): SubscriptionRow |
     status,
     price_id: str(price?.id),
     billing_interval: intervalOf(price?.recurring?.interval),
-    stripe_customer_id: str(object.customer),
+    stripe_customer_id: idOf(object.customer),
     stripe_subscription_id: subscriptionId,
     // Stripe's newer API versions put the billing period on each item;
     // retain the legacy subscription-level field as a compatibility fallback.
@@ -158,98 +433,13 @@ function describeSubscription(object: StripeSubscriptionLike): SubscriptionRow |
   };
 }
 
-/** Finds the owning user for a Stripe subscription/customer pair. */
-async function resolveUserId(
-  doFetch: typeof fetch,
-  deps: WebhookDeps,
-  hints: { userId?: string | null; subscriptionId?: string | null; customerId?: string | null },
-): Promise<string | null> {
-  if (hints.userId) return hints.userId;
-
-  const filters: string[] = [];
-  if (hints.subscriptionId) {
-    filters.push(`stripe_subscription_id=eq.${encodeURIComponent(hints.subscriptionId)}`);
-  }
-  if (hints.customerId) {
-    filters.push(`stripe_customer_id=eq.${encodeURIComponent(hints.customerId)}`);
-  }
-  if (filters.length === 0) return null;
-
-  const response = await doFetch(
-    `${deps.supabaseUrl}/rest/v1/subscriptions?select=user_id&or=(${filters.join(",")})&limit=1`,
-    {
-      headers: {
-        apikey: deps.serviceRoleKey,
-        Authorization: `Bearer ${deps.serviceRoleKey}`,
-        Accept: "application/json",
-      },
-    },
-  );
-
-  if (!response.ok) return null;
-  const rows = (await response.json().catch(() => [])) as Array<{ user_id?: unknown }>;
-  return asUuid(rows?.[0]?.user_id);
-}
-
-async function upsertSubscription(
-  doFetch: typeof fetch,
-  deps: WebhookDeps,
-  row: SubscriptionRow,
-): Promise<boolean> {
-  const response = await doFetch(
-    `${deps.supabaseUrl}/rest/v1/subscriptions?on_conflict=user_id`,
-    {
-      method: "POST",
-      headers: {
-        apikey: deps.serviceRoleKey,
-        Authorization: `Bearer ${deps.serviceRoleKey}`,
-        "Content-Type": "application/json",
-        Prefer: "resolution=merge-duplicates,return=minimal",
-      },
-      body: JSON.stringify([{ ...row, updated_at: new Date().toISOString() }]),
-    },
-  );
-  return response.ok;
-}
-
-interface ExistingRow {
-  user_id: string;
-  plan: string | null;
-  status: string | null;
-  price_id: string | null;
-  billing_interval: string | null;
-  stripe_customer_id: string | null;
-  stripe_subscription_id: string | null;
-  current_period_end: string | null;
-}
-
-const ROW_SELECT =
-  "user_id,plan,status,price_id,billing_interval,stripe_customer_id,stripe_subscription_id,current_period_end";
-
-async function fetchExistingRow(
-  doFetch: typeof fetch,
-  deps: WebhookDeps,
-  filter: string,
-): Promise<ExistingRow | null> {
-  const response = await doFetch(
-    `${deps.supabaseUrl}/rest/v1/subscriptions?select=${ROW_SELECT}&${filter}&limit=1`,
-    {
-      headers: {
-        apikey: deps.serviceRoleKey,
-        Authorization: `Bearer ${deps.serviceRoleKey}`,
-        Accept: "application/json",
-      },
-    },
-  );
-  if (!response.ok) return null;
-  const rows = (await response.json().catch(() => [])) as ExistingRow[];
-  return Array.isArray(rows) && rows[0]?.user_id ? rows[0] : null;
-}
-
 /**
  * Re-read the subscription from Stripe so a delayed/replayed older event
- * cannot overwrite newer state. Falls back to the event payload when no key
- * is configured or Stripe is unreachable (the payload is still signed).
+ * cannot overwrite newer state. When a key is configured a failed re-read
+ * is a retryable 500 — falling back to the stale signed payload is how a
+ * replayed "active" re-granted Plus after a refund, and a stale
+ * "incomplete" stripped a paying user. Without a key the signed payload is
+ * used (local checks only; production must configure the key).
  */
 async function freshSubscription(
   doFetch: typeof fetch,
@@ -258,17 +448,15 @@ async function freshSubscription(
   fallback: StripeSubscriptionLike,
 ): Promise<StripeSubscriptionLike> {
   if (!deps.stripeSecretKey) return fallback;
-  try {
-    const response = await doFetch(
-      `https://api.stripe.com/v1/subscriptions/${encodeURIComponent(subscriptionId)}?expand[]=items.data.price.product`,
-      { headers: { Authorization: `Bearer ${deps.stripeSecretKey}` } },
-    );
-    if (!response.ok) return fallback;
-    const fresh = (await response.json().catch(() => null)) as StripeSubscriptionLike | null;
-    return fresh && str(fresh.id) === subscriptionId ? fresh : fallback;
-  } catch {
-    return fallback;
+  const fresh = await stripeGet(
+    doFetch,
+    deps,
+    `subscriptions/${encodeURIComponent(subscriptionId)}?expand[]=items.data.price.product`,
+  ) as StripeSubscriptionLike;
+  if (str(fresh.id) !== subscriptionId) {
+    throw new RetryableError("stripe retrieve returned a different subscription");
   }
+  return fresh;
 }
 
 /**
@@ -314,7 +502,11 @@ async function handleSubscriptionCheckout(
   // The customer.subscription.created/updated event is authoritative for
   // status, price and current_period_end. Acknowledge checkout without writing
   // a partial row; Stripe will deliver the lifecycle event separately.
-  return { status: 200, body: { received: true, awaiting: "subscription_lifecycle_event", subscription: subscriptionId, user_id: userId } };
+  return {
+    status: 200,
+    body: { received: true, awaiting: "subscription_lifecycle_event", subscription: subscriptionId, user_id: userId },
+    record: { stripeSubscriptionId: subscriptionId, stripeCustomerId: idOf(session.customer) },
+  };
 }
 
 /** Handles customer.subscription.created / updated / deleted. */
@@ -327,52 +519,106 @@ async function handleSubscriptionEvent(
   const payloadId = str(payload.id);
   if (!payloadId) return failure("Subscription object has no id", 400);
 
-  // Converge on Stripe's current state when we can read it; this is the
-  // ordering/replay guard (there is no event-id table, and none is added
-  // without a reviewed migration). Writes are upserts keyed by user_id, so
-  // replaying the same event writes the same row again.
   const object = await freshSubscription(doFetch, deps, payloadId, payload);
   const described = describeSubscription(object);
-  if (!described) return failure("Subscription object has no id", 400);
+  if (!described?.stripe_subscription_id) return failure("Subscription object has no id", 400);
+  const subscriptionId = described.stripe_subscription_id;
+  const record = {
+    stripeSubscriptionId: subscriptionId,
+    stripeCustomerId: described.stripe_customer_id,
+    stripeObjectId: subscriptionId,
+  };
 
+  // Linkage: the stored row for this subscription is authoritative for who
+  // owns it. Checkout metadata must agree with it; a mismatch is never
+  // resolved by overwriting the other user's row.
   const metadataUser = asUuid(object.metadata?.user_id) ?? asUuid(payload.metadata?.user_id);
-  const userId = await resolveUserId(doFetch, deps, {
-    userId: metadataUser,
-    subscriptionId: described.stripe_subscription_id,
-    customerId: described.stripe_customer_id,
-  });
+  const bySubscription = await fetchExistingRow(
+    doFetch,
+    deps,
+    `stripe_subscription_id=eq.${encodeURIComponent(subscriptionId)}`,
+  );
+  if (bySubscription && metadataUser && bySubscription.user_id !== metadataUser) {
+    console.error("stripe-webhook: subscription linkage mismatch", {
+      subscription: subscriptionId,
+    });
+    return { status: 200, body: { received: true, ignored: "linkage_mismatch" }, record };
+  }
+
+  let existing = bySubscription;
+  let userId = bySubscription?.user_id ?? metadataUser;
+  if (!existing && userId) {
+    existing = await fetchExistingRow(doFetch, deps, `user_id=eq.${encodeURIComponent(userId)}`);
+  }
+  if (!userId && described.stripe_customer_id) {
+    existing = await fetchExistingRow(
+      doFetch,
+      deps,
+      `stripe_customer_id=eq.${encodeURIComponent(described.stripe_customer_id)}`,
+    );
+    userId = existing?.user_id ?? null;
+  }
 
   if (!userId) {
     console.error("stripe-webhook: no local user for subscription", {
       event: eventType,
-      subscription: described.stripe_subscription_id,
+      subscription: subscriptionId,
       customer: described.stripe_customer_id,
     });
-    return { status: 200, body: { received: true, ignored: "unmatched_subscription" } };
+    return { status: 200, body: { received: true, ignored: "unmatched_subscription" }, record };
   }
 
-  const existing = await fetchExistingRow(
-    doFetch,
-    deps,
-    `user_id=eq.${encodeURIComponent(userId)}`,
-  );
+  if (existing?.stripe_subscription_id === subscriptionId &&
+      existing.stripe_customer_id && described.stripe_customer_id &&
+      existing.stripe_customer_id !== described.stripe_customer_id) {
+    console.error("stripe-webhook: subscription customer mismatch", {
+      subscription: subscriptionId,
+    });
+    return { status: 200, body: { received: true, ignored: "linkage_mismatch" }, record };
+  }
 
   // Duplicate-subscription guard: a second subscription must not overwrite
   // the row of a first subscription that is still blocking/entitling. The
-  // duplicate needs cancelling in Stripe, not a silent row swap.
+  // duplicate needs cancelling in Stripe, not a silent row swap. A refunded/
+  // disputed first subscription is NOT blocking, so resubscribing with a new
+  // subscription id after a refund is allowed through here.
   if (existing?.stripe_subscription_id &&
-      existing.stripe_subscription_id !== described.stripe_subscription_id) {
+      existing.stripe_subscription_id !== subscriptionId) {
     const existingEnd = existing.current_period_end
       ? Date.parse(existing.current_period_end)
       : null;
-    if (isBlockingSubscription(existing.status, existingEnd)) {
+    if (isBlockingSubscription(existing.status, existingEnd, deps.nowMs ?? Date.now())) {
       console.error("stripe-webhook: duplicate subscription ignored", {
         user_id: userId,
         existing_subscription: existing.stripe_subscription_id,
-        duplicate_subscription: described.stripe_subscription_id,
+        duplicate_subscription: subscriptionId,
       });
-      return { status: 200, body: { received: true, ignored: "duplicate_subscription" } };
+      return { status: 200, body: { received: true, ignored: "duplicate_subscription" }, record };
     }
+  }
+
+  // Durable refund/dispute hold: this exact subscription can never regain
+  // Plus from a lifecycle event, however new. Keep the row free with the
+  // paid-through date cleared (covers refund -> updated AND refund ->
+  // deleted with a future period end).
+  const hold = await fetchActiveHold(doFetch, deps, subscriptionId);
+  if (hold) {
+    const held: SubscriptionRow = {
+      ...described,
+      user_id: userId,
+      plan: "free",
+      status: hold.reason === "refund" ? "refunded" : "disputed",
+      price_id: existing?.price_id ?? described.price_id,
+      billing_interval: intervalOf(existing?.billing_interval) ?? described.billing_interval,
+      current_period_end: null,
+      cancel_at_period_end: false,
+    };
+    await upsertSubscription(doFetch, deps, held);
+    return {
+      status: 200,
+      body: { received: true, event: eventType, plan: "free", ignored: "billing_hold", hold: hold.reason },
+      record,
+    };
   }
 
   const status = eventType === "customer.subscription.deleted" ? "canceled" : described.status;
@@ -389,39 +635,44 @@ async function handleSubscriptionEvent(
   });
   if (!verdict.ok) {
     console.error("stripe-webhook: subscription price not approved", {
-      subscription: described.stripe_subscription_id,
+      subscription: subscriptionId,
       reason: verdict.reason,
     });
-    if (existing?.stripe_subscription_id !== described.stripe_subscription_id) {
-      return { status: 200, body: { received: true, ignored: "unapproved_price", reason: verdict.reason } };
+    if (existing?.stripe_subscription_id !== subscriptionId) {
+      return {
+        status: 200,
+        body: { received: true, ignored: "unapproved_price", reason: verdict.reason },
+        record,
+      };
     }
-    const downgraded: SubscriptionRow = {
+    await upsertSubscription(doFetch, deps, {
       ...described,
       user_id: userId,
       plan: "free",
       status,
       current_period_end: null,
+    });
+    return {
+      status: 200,
+      body: { received: true, event: eventType, plan: "free", reason: verdict.reason },
+      record,
     };
-    if (!(await upsertSubscription(doFetch, deps, downgraded))) {
-      return failure("Could not update the subscription", 500);
-    }
-    return { status: 200, body: { received: true, event: eventType, plan: "free", reason: verdict.reason } };
   }
 
   // On deletion Stripe still sends current_period_end; keep it so access
   // lasts until the end of the paid period. Non-entitling statuses
-  // (incomplete/unpaid/paused/...) are stored as plan=free so a future
-  // current_period_end alone cannot grant Plus in effective_plan().
+  // (incomplete/unpaid/paused/...) and past_due beyond the paid period are
+  // stored as plan=free so a future current_period_end alone cannot grant
+  // Plus in effective_plan().
   const row: SubscriptionRow = {
     ...described,
     user_id: userId,
     billing_interval: verdict.interval,
-    plan: entitlementPlan(status, periodEndMs),
+    plan: entitlementPlan(status, periodEndMs, deps.nowMs ?? Date.now()),
     status,
   };
 
-  const written = await upsertSubscription(doFetch, deps, row);
-  if (!written) return failure("Could not update the subscription", 500);
+  await upsertSubscription(doFetch, deps, row);
 
   return {
     status: 200,
@@ -432,88 +683,331 @@ async function handleSubscriptionEvent(
       status: row.status,
       current_period_end: row.current_period_end,
     },
+    record,
   };
 }
 
+// ------------------------------------------------------- refunds/disputes
+
+/** Subscription id carried by an invoice object (old and new API shapes). */
+function subscriptionOfInvoice(invoice: Record<string, unknown>): string | null {
+  const direct = idOf(invoice.subscription);
+  if (direct) return direct;
+  const parent = invoice.parent as
+    | { subscription_details?: { subscription?: unknown } }
+    | undefined;
+  return idOf(parent?.subscription_details?.subscription);
+}
+
 /**
- * Refunds and disputes. A full refund or an opened dispute ends Plus
- * immediately (plan=free, paid-through cleared); ids are kept so the portal
- * and checkout blocking still see the customer. A dispute closed as won
- * re-reads the subscription from Stripe when a key is configured; without
- * one it stays suspended for manual review rather than guessing.
+ * Refunds and disputes.
+ *
+ * Resolution is charge -> invoice -> subscription/customer, re-read from
+ * Stripe when a key is configured (a real dispute object has no `customer`
+ * field at all, which is why the old customer-keyed handler never fired).
+ * Linkage is verified against the stored row: a charge belonging to a
+ * different (e.g. previous, refunded) subscription never downgrades the
+ * row of a newer subscription, and a charge with no subscription linkage
+ * (one-time payment) never ends Plus.
+ *
+ * Full refund: durable hold + Plus ended immediately + Stripe subscription
+ * cancelled so it cannot renew. Partial refund: ignored. Dispute opened:
+ * durable hold + Plus suspended (no cancel; it may be won). Dispute won:
+ * hold released and the subscription re-read from Stripe. Dispute lost:
+ * hold kept, Plus ended, subscription cancelled.
  */
 async function handleChargeEvent(
   doFetch: typeof fetch,
   deps: WebhookDeps,
-  eventType: string,
+  ctx: EventContext,
   object: Record<string, unknown>,
 ): Promise<WebhookResult> {
-  const customerId = str(object.customer);
-  if (!customerId) {
-    return { status: 200, body: { received: true, ignored: "charge_without_customer" } };
+  const eventType = ctx.type;
+  const isDispute = eventType.startsWith("charge.dispute.");
+  const disputeId = isDispute ? str(object.id) : null;
+  const chargeId = isDispute ? idOf(object.charge) : str(object.id);
+  if (!chargeId) {
+    return { status: 200, body: { received: true, ignored: "charge_without_id" } };
   }
-  const existing = await fetchExistingRow(
+
+  // A partial refund needs no Stripe round-trip to ignore. Everything else
+  // (full refund, any dispute) needs the key to resolve linkage and, for a
+  // full refund, to cancel the subscription; without it this is a retryable
+  // configuration failure, not a 200 that loses the removal.
+  if (!isDispute && !isFullRefund(object) && !deps.stripeSecretKey) {
+    return {
+      status: 200,
+      body: { received: true, ignored: "partial_refund" },
+      record: { stripeObjectId: chargeId },
+    };
+  }
+  if (!deps.stripeSecretKey) {
+    throw new RetryableError("stripe secret key not configured");
+  }
+
+  const charge = await stripeGet(
     doFetch,
     deps,
-    `stripe_customer_id=eq.${encodeURIComponent(customerId)}`,
+    `charges/${encodeURIComponent(chargeId)}`,
   );
-  if (!existing) {
-    return { status: 200, body: { received: true, ignored: "unmatched_charge" } };
+  if (str(charge.id) !== chargeId) {
+    throw new RetryableError("stripe retrieve returned a different charge");
   }
+
+  if (!isDispute && !isFullRefund(charge)) {
+    return {
+      status: 200,
+      body: { received: true, ignored: "partial_refund" },
+      record: { stripeObjectId: chargeId, stripeCustomerId: idOf(charge.customer) },
+    };
+  }
+
+  const customerId = idOf(charge.customer);
+  let subscriptionId: string | null = null;
+  const invoiceValue = charge.invoice;
+  const invoiceId = idOf(invoiceValue);
+  if (invoiceValue && typeof invoiceValue === "object") {
+    subscriptionId = subscriptionOfInvoice(invoiceValue as Record<string, unknown>);
+  }
+  if (!subscriptionId && invoiceId) {
+    const invoice = await stripeGet(
+      doFetch,
+      deps,
+      `invoices/${encodeURIComponent(invoiceId)}`,
+    );
+    if (str(invoice.id) !== invoiceId) {
+      throw new RetryableError("stripe retrieve returned a different invoice");
+    }
+    subscriptionId = subscriptionOfInvoice(invoice);
+  }
+
+  const record = {
+    stripeSubscriptionId: subscriptionId,
+    stripeCustomerId: customerId,
+    stripeObjectId: disputeId ?? chargeId,
+  };
+
+  if (!subscriptionId) {
+    // No invoice/subscription linkage: a one-time or unrelated charge must
+    // not end a subscription's Plus.
+    return { status: 200, body: { received: true, ignored: "charge_without_subscription" }, record };
+  }
+
+  const bySubscription = await fetchExistingRow(
+    doFetch,
+    deps,
+    `stripe_subscription_id=eq.${encodeURIComponent(subscriptionId)}`,
+  );
+  let existing = bySubscription;
+  if (!existing && customerId) {
+    existing = await fetchExistingRow(
+      doFetch,
+      deps,
+      `stripe_customer_id=eq.${encodeURIComponent(customerId)}`,
+    );
+  }
+  if (!existing) {
+    return { status: 200, body: { received: true, ignored: "unmatched_charge" }, record };
+  }
+  // The charge belongs to a different subscription than the stored row
+  // (classic case: duplicate refund replay after the user resubscribed).
+  if (existing.stripe_subscription_id &&
+      existing.stripe_subscription_id !== subscriptionId) {
+    return {
+      status: 200,
+      body: { received: true, ignored: "charge_for_other_subscription" },
+      record,
+    };
+  }
+  if (customerId && existing.stripe_customer_id &&
+      existing.stripe_customer_id !== customerId) {
+    return { status: 200, body: { received: true, ignored: "linkage_mismatch" }, record };
+  }
+
+  const amountCents = typeof object.amount === "number"
+    ? object.amount
+    : (typeof charge.amount === "number" ? charge.amount : null);
+  const currency = str(object.currency) ?? str(charge.currency);
+
+  const downgrade = async (status: string): Promise<void> => {
+    await upsertSubscription(doFetch, deps, {
+      user_id: existing.user_id,
+      plan: "free",
+      status,
+      price_id: existing.price_id,
+      billing_interval: intervalOf(existing.billing_interval),
+      stripe_customer_id: existing.stripe_customer_id ?? customerId,
+      stripe_subscription_id: subscriptionId,
+      current_period_end: null,
+      cancel_at_period_end: false,
+    });
+  };
 
   if (eventType === "charge.dispute.closed") {
-    if (object.status === "won" && existing.stripe_subscription_id && deps.stripeSecretKey) {
-      return handleSubscriptionEvent(doFetch, deps, "customer.subscription.updated", {
-        id: existing.stripe_subscription_id,
-        metadata: { user_id: existing.user_id },
-      });
+    if (object.status === "won") {
+      if (disputeId) await releaseDisputeHolds(doFetch, deps, disputeId);
+      // A remaining refund hold on this subscription still blocks Plus;
+      // handleSubscriptionEvent enforces that. Otherwise converge on
+      // Stripe's current subscription state.
+      const result = await handleSubscriptionEvent(
+        doFetch,
+        deps,
+        "customer.subscription.updated",
+        { id: subscriptionId, metadata: { user_id: existing.user_id } },
+      );
+      return { ...result, record };
     }
     if (object.status === "lost") {
-      const row: SubscriptionRow = {
+      await upsertHold(doFetch, deps, {
         user_id: existing.user_id,
-        plan: "free",
-        status: "dispute_lost",
-        price_id: existing.price_id,
-        billing_interval: intervalOf(existing.billing_interval),
-        stripe_customer_id: existing.stripe_customer_id,
-        stripe_subscription_id: existing.stripe_subscription_id,
-        current_period_end: null,
-        cancel_at_period_end: false,
-      };
-      if (!(await upsertSubscription(doFetch, deps, row))) {
-        return failure("Could not update the subscription", 500);
-      }
-      return { status: 200, body: { received: true, event: eventType, plan: "free" } };
+        stripe_customer_id: customerId ?? existing.stripe_customer_id,
+        stripe_subscription_id: subscriptionId,
+        stripe_charge_id: chargeId,
+        stripe_dispute_id: disputeId,
+        reason: "dispute",
+        status: "active",
+        event_id: ctx.id,
+        event_created: ctx.created,
+        amount_cents: amountCents,
+        currency,
+      });
+      await downgrade("dispute_lost");
+      await cancelStripeSubscription(doFetch, deps, subscriptionId);
+      return { status: 200, body: { received: true, event: eventType, plan: "free" }, record };
     }
-    return { status: 200, body: { received: true, ignored: "dispute_closed_unresolved" } };
+    return { status: 200, body: { received: true, ignored: "dispute_closed_unresolved" }, record };
   }
 
-  if (eventType === "charge.refunded" && !isFullRefund(object)) {
-    return { status: 200, body: { received: true, ignored: "partial_refund" } };
-  }
-
-  const row: SubscriptionRow = {
+  const isRefund = eventType === "charge.refunded";
+  // Hold first, then downgrade, then cancel: if the cancel call fails the
+  // event returns 500 unrecorded and Stripe retries; the hold already
+  // blocks any re-grant in the meantime and the retry is idempotent.
+  await upsertHold(doFetch, deps, {
     user_id: existing.user_id,
-    plan: "free",
-    status: eventType === "charge.refunded" ? "refunded" : "disputed",
-    price_id: existing.price_id,
-    billing_interval: intervalOf(existing.billing_interval),
-    stripe_customer_id: existing.stripe_customer_id,
-    stripe_subscription_id: existing.stripe_subscription_id,
-    current_period_end: null,
-    cancel_at_period_end: false,
-  };
-  if (!(await upsertSubscription(doFetch, deps, row))) {
-    return failure("Could not update the subscription", 500);
+    stripe_customer_id: customerId ?? existing.stripe_customer_id,
+    stripe_subscription_id: subscriptionId,
+    stripe_charge_id: chargeId,
+    stripe_dispute_id: disputeId,
+    reason: isRefund ? "refund" : "dispute",
+    status: "active",
+    event_id: ctx.id,
+    event_created: ctx.created,
+    amount_cents: amountCents,
+    currency,
+  });
+  await downgrade(isRefund ? "refunded" : "disputed");
+  if (isRefund) {
+    await cancelStripeSubscription(doFetch, deps, subscriptionId);
   }
-  return { status: 200, body: { received: true, event: eventType, plan: "free", status: row.status } };
+  return {
+    status: 200,
+    body: {
+      received: true,
+      event: eventType,
+      plan: "free",
+      status: isRefund ? "refunded" : "disputed",
+    },
+    record,
+  };
 }
 
-export const CHARGE_EVENTS: ReadonlySet<string> = new Set([
-  "charge.refunded",
-  "charge.dispute.created",
-  "charge.dispute.closed",
-]);
+// ------------------------------------------------------------ entry point
+
+/**
+ * Dedup + ordering watermark, checked before dispatch.
+ * Returns a 200 result when the event is an exact replay or stale.
+ * DB read failure throws RetryableError (500): never ack blind.
+ */
+async function dedupOrStale(
+  doFetch: typeof fetch,
+  deps: WebhookDeps,
+  ctx: EventContext,
+  object: Record<string, unknown>,
+): Promise<WebhookResult | null> {
+  if (ctx.id) {
+    const seen = await dbGet(
+      doFetch,
+      deps,
+      `stripe_webhook_events?select=event_id&event_id=eq.${
+        encodeURIComponent(ctx.id)
+      }&limit=1`,
+    );
+    if (seen.length > 0) {
+      return { status: 200, body: { received: true, ignored: "duplicate_event" } };
+    }
+  }
+
+  if (ctx.created === null) return null;
+
+  // Subscription events: an event older than the newest already processed
+  // for that subscription is stale. Equal timestamps are allowed through
+  // (created+updated routinely share a second; the Stripe re-read and the
+  // billing hold decide the outcome).
+  if (SUBSCRIPTION_EVENTS.has(ctx.type)) {
+    const subscriptionId = str(object.id);
+    if (!subscriptionId) return null;
+    const rows = await dbGet(
+      doFetch,
+      deps,
+      `stripe_webhook_events?select=event_created&stripe_subscription_id=eq.${
+        encodeURIComponent(subscriptionId)
+      }&order=event_created.desc&limit=1`,
+    );
+    const watermark = rows[0]?.event_created;
+    if (typeof watermark === "number" && ctx.created < watermark) {
+      return {
+        status: 200,
+        body: { received: true, ignored: "stale_event" },
+        record: { stripeSubscriptionId: subscriptionId, stripeObjectId: subscriptionId },
+      };
+    }
+  }
+
+  // Dispute events for the same dispute object: a late-arriving
+  // dispute.created must not re-suspend after dispute.closed (won) with a
+  // newer timestamp was already processed.
+  if (ctx.type.startsWith("charge.dispute.")) {
+    const disputeId = str(object.id);
+    if (!disputeId) return null;
+    const rows = await dbGet(
+      doFetch,
+      deps,
+      `stripe_webhook_events?select=event_created&stripe_object_id=eq.${
+        encodeURIComponent(disputeId)
+      }&order=event_created.desc&limit=1`,
+    );
+    const watermark = rows[0]?.event_created;
+    if (typeof watermark === "number" && ctx.created < watermark) {
+      return {
+        status: 200,
+        body: { received: true, ignored: "stale_event" },
+        record: { stripeObjectId: disputeId },
+      };
+    }
+  }
+
+  return null;
+}
+
+async function recordEvent(
+  doFetch: typeof fetch,
+  deps: WebhookDeps,
+  ctx: EventContext,
+  result: WebhookResult,
+): Promise<void> {
+  if (!ctx.id) return;
+  await dbWrite(doFetch, deps, "stripe_webhook_events?on_conflict=event_id", "POST", [{
+    event_id: ctx.id,
+    event_type: ctx.type,
+    event_created: ctx.created,
+    stripe_subscription_id: result.record?.stripeSubscriptionId ?? null,
+    stripe_customer_id: result.record?.stripeCustomerId ?? null,
+    stripe_object_id: result.record?.stripeObjectId ?? null,
+    outcome: typeof result.body.ignored === "string"
+      ? result.body.ignored
+      : (typeof result.body.plan === "string" ? `plan_${result.body.plan}` : "processed"),
+  }]);
+}
 
 export async function handleStripeWebhook(
   rawBody: string,
@@ -549,32 +1043,78 @@ export async function handleStripeWebhook(
     return failure("Invalid JSON", 400);
   }
 
-  // This endpoint is deployed in production. A validly signed Stripe TEST event
-  // must never create or change a row in the production Supabase project.
-  // Acknowledge it after signature verification so Stripe does not retry it.
-  if (event.livemode !== true) {
+  // A validly signed Stripe TEST event must never create or change a row in
+  // the production Supabase project. Acknowledge it after signature
+  // verification so Stripe does not retry it. The isolated test project may
+  // opt in with STRIPE_ALLOW_TEST_MODE_EVENTS=true (default off everywhere).
+  if (event.livemode !== true && deps.allowTestModeEvents !== true) {
     return { status: 200, body: { received: true, ignored: "test_mode_event" } };
   }
 
-  const eventType = typeof event.type === "string" ? event.type : "";
+  const ctx: EventContext = {
+    id: str(event.id),
+    type: typeof event.type === "string" ? event.type : "",
+    created: typeof event.created === "number" && Number.isFinite(event.created)
+      ? event.created
+      : null,
+  };
   const data = event.data as { object?: Record<string, unknown> } | undefined;
   const object = data?.object ?? {};
 
-  if (SUBSCRIPTION_EVENTS.has(eventType)) {
-    return handleSubscriptionEvent(doFetch, deps, eventType, object as StripeSubscriptionLike);
+  try {
+    const shortCircuit = await dedupOrStale(doFetch, deps, ctx, object);
+    if (shortCircuit) {
+      // Record stale events (they advance nothing; watermark is a max) but
+      // not exact duplicates (already recorded).
+      if (shortCircuit.body.ignored !== "duplicate_event") {
+        await recordEvent(doFetch, deps, ctx, shortCircuit);
+      }
+      return shortCircuit;
+    }
+
+    let result: WebhookResult;
+    if (SUBSCRIPTION_EVENTS.has(ctx.type)) {
+      result = await handleSubscriptionEvent(
+        doFetch,
+        deps,
+        ctx.type,
+        object as StripeSubscriptionLike,
+      );
+    } else if (CHARGE_EVENTS.has(ctx.type)) {
+      result = await handleChargeEvent(doFetch, deps, ctx, object);
+    } else if (!ISSUE_EVENTS.has(ctx.type)) {
+      // Acknowledge everything else so Stripe stops resending it.
+      result = { status: 200, body: { received: true, ignored: ctx.type } };
+    } else {
+      result = await handleCheckoutEvent(doFetch, deps, object);
+    }
+
+    // Record only after successful processing. A 500 above (thrown
+    // RetryableError) leaves no record, so Stripe's retry reprocesses
+    // instead of being deduped away. If recording itself fails, that is
+    // also a 500: the retry re-runs idempotently and records then.
+    if (result.status < 400) {
+      await recordEvent(doFetch, deps, ctx, result);
+    }
+    return result;
+  } catch (error) {
+    if (error instanceof RetryableError) {
+      console.error("stripe-webhook: retryable failure", {
+        event: ctx.type,
+        event_id: ctx.id,
+        reason: error.message,
+      });
+      return { status: 500, body: { error: "Retryable webhook failure", retryable: true } };
+    }
+    throw error;
   }
+}
 
-  if (CHARGE_EVENTS.has(eventType)) {
-    return handleChargeEvent(doFetch, deps, eventType, object);
-  }
-
-  if (!ISSUE_EVENTS.has(eventType)) {
-    // Acknowledge everything else so Stripe stops resending it.
-    return { status: 200, body: { received: true, ignored: eventType } };
-  }
-
-  const session = object;
-
+async function handleCheckoutEvent(
+  doFetch: typeof fetch,
+  deps: WebhookDeps,
+  session: Record<string, unknown>,
+): Promise<WebhookResult> {
   if (session.mode === "subscription") {
     // Delayed payment methods land here unpaid; Stripe sends
     // async_payment_succeeded once the money arrives.
@@ -612,25 +1152,30 @@ export async function handleStripeWebhook(
   for (let attempt = 0; attempt < MAX_KEY_ATTEMPTS; attempt++) {
     const licenseKey = nextKey();
 
-    const response = await doFetch(`${deps.supabaseUrl}/rest/v1/license_keys`, {
-      method: "POST",
-      headers: {
-        apikey: deps.serviceRoleKey,
-        Authorization: `Bearer ${deps.serviceRoleKey}`,
-        "Content-Type": "application/json",
-        Prefer: "return=minimal",
-      },
-      body: JSON.stringify([
-        {
-          license_key: licenseKey,
-          label: email ? `stripe:${email}` : "stripe",
-          email,
-          stripe_session_id: sessionId,
-          active: true,
-          max_redemptions: MAX_REDEMPTIONS,
+    let response: Response;
+    try {
+      response = await doFetch(`${deps.supabaseUrl}/rest/v1/license_keys`, {
+        method: "POST",
+        headers: {
+          apikey: deps.serviceRoleKey,
+          Authorization: `Bearer ${deps.serviceRoleKey}`,
+          "Content-Type": "application/json",
+          Prefer: "return=minimal",
         },
-      ]),
-    });
+        body: JSON.stringify([
+          {
+            license_key: licenseKey,
+            label: email ? `stripe:${email}` : "stripe",
+            email,
+            stripe_session_id: sessionId,
+            active: true,
+            max_redemptions: MAX_REDEMPTIONS,
+          },
+        ]),
+      });
+    } catch {
+      throw new RetryableError("license key insert failed");
+    }
 
     if (response.ok) {
       return { status: 200, body: { received: true, issued: true, already_issued: false } };
@@ -650,7 +1195,7 @@ export async function handleStripeWebhook(
 
     // Real failure (permissions, missing column, network). 500 so Stripe
     // retries and the buyer still gets a key once the cause is fixed.
-    return failure("Could not issue a license key", 500);
+    throw new RetryableError("license key insert failed");
   }
 
   return failure("Could not allocate a unique license key", 500);
