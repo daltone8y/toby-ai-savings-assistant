@@ -162,11 +162,13 @@ export function extractMerchantName(result: SearchResultText, businessName?: str
     if (!/^(the\s+)?(participating|select|your|a|an)$/i.test(name) && name.length >= 3 &&
         (name.includes(" ") || /['’]/.test(name))) return name;
   }
-  // Business-name title ("Carrabba's Italian Grill") beats a domain guess.
-  const titleName = title.split(/\s*[|::]\s*/)[0].trim();
-  if (/^[A-Z][A-Za-z'’&-]+(?:\s+(?:[A-Z][A-Za-z'’&-]+|on|and|&)){1,5}$/.test(titleName) &&
-      !/^(best|top|reservations?|events?|menu|specials?|home|welcome)\b/i.test(titleName) &&
-      !isListicleResult(result)) return titleName;
+  // Business-name title ("Carrabba's Italian Grill", "18 South Restaurant
+  // & Saloon", "La Cuisine" in "Reservations | La Cuisine") beats a domain guess.
+  for (const segment of title.split(/\s*(?:\||::|•)\s*/).map((part) => part.trim())) {
+    if (/^(?:[A-Z0-9][A-Za-z0-9'’&-]*)(?:\s+(?:[A-Z][A-Za-z'’&-]+|on|and|&)){1,5}$/.test(segment) &&
+        !/^(best|top|reservations?|events?|menu|specials?|home|welcome)\b/i.test(segment) &&
+        !isListicleResult(result)) return segment;
+  }
   const host = hostOf(result.url);
   if (host && !isSocialOrReviewHost(host) && !isGuideHost(host) && !isAggregatorHost(host) && !isListicleResult(result)) {
     const core = rootDomain(host).split(".")[0];
@@ -195,6 +197,21 @@ export function buildMapsQuery(input: {
 }
 
 /**
+ * Card title from a page title: pick the segment that names the business,
+ * not a bare city or page label ("Ocala | Harry's Seafood Bar & Grille"
+ * must not display as "Ocala"; "Reservations | La Cuisine" not as
+ * "Reservations").
+ */
+export function cleanBusinessTitle(title: string): string {
+  const segments = title.split(/\s*(?:\||::|•)\s*/).map((part) => part.trim()).filter(Boolean);
+  const weak = (seg: string) =>
+    seg.split(/\s+/).length < 2 ||
+    /^(reservations?|events?|menu|menus|specials?|home|welcome|locations?|contact|about)$/i.test(seg);
+  const chosen = segments.find((seg) => !weak(seg)) || segments[0] || title.trim();
+  return chosen.replace(/\s+[–—-]\s+.*$/, "").trim().substring(0, 80) || title.trim().substring(0, 80);
+}
+
+/**
  * Require the actual shopping subject to match, not merely a filler word such
  * as "near" or "deals". Multi-part product names need at least two matches.
  */
@@ -202,6 +219,7 @@ export function isRelevantSearchResult(
   result: SearchResultText,
   term: string,
   pillar: string,
+  userCity?: string,
 ): boolean {
   const title = result.title || "";
   const content = result.content || "";
@@ -229,6 +247,11 @@ export function isRelevantSearchResult(
   // TikTok, onlyinocala listicles, Yelp search + wrong-city Yelp, Instagram
   // and Valpak all surfaced). Guide listings survive only as a named fallback.
   if ((pillar !== "D" || intent.dealIntent) && isJunkDealSource(result, !!intent.businessName)) return false;
+  // A guide listing for a named business is only a fallback for the user's
+  // own city; a wrong-city guide (Harry's St. Augustine for an Ocala user)
+  // is junk, not a national offer.
+  if (intent.businessName && userCity && isGuideHost(hostOf(result.url)) &&
+      !`${result.title} ${result.url}`.toLowerCase().includes(userCity.trim().toLowerCase())) return false;
 
   const junkPatterns = [
     /404|not found|page not found|access denied|suspended domain/i,

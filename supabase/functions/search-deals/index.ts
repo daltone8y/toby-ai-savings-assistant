@@ -4,7 +4,7 @@ import { jsonResponse, resolveCors } from "../_shared/cors.ts";
 import { sealJson, getUnlockSecret, type SecretStore } from "../_shared/crypto.ts";
 import { clientIp, consumeRateLimit } from "../_shared/rateLimit.ts";
 import { extractExpirationDate, extractSavings } from "../_shared/extraction.ts";
-import { isRelevantSearchResult, deduplicateOffers, isConversationalQuery, buildSearchPlan, classifySearchIntent, sourceRank, hasOfferSignal, extractActionLinks, extractMerchantName, buildMapsQuery, isNamedBusinessResult, isOfficialBusinessPage, stripAreaFromBusinessName, type PillarPlan } from "../_shared/searchQuality.ts";
+import { isRelevantSearchResult, deduplicateOffers, isConversationalQuery, buildSearchPlan, classifySearchIntent, sourceRank, hasOfferSignal, extractActionLinks, extractMerchantName, buildMapsQuery, cleanBusinessTitle, isNamedBusinessResult, isOfficialBusinessPage, stripAreaFromBusinessName, type PillarPlan } from "../_shared/searchQuality.ts";
 import {
   canShowExactDistance,
   describeUserArea,
@@ -123,12 +123,7 @@ function extractHostname(url: string): string {
 }
 
 function cleanTitle(title: string): string {
-  return title
-    .replace(/\s*[|–\-—]\s*.*$/, "")
-    .replace(/\s*•\s*.*$/, "")
-    .replace(/\s*::\s*.*$/, "")
-    .trim()
-    .substring(0, 80);
+  return cleanBusinessTitle(title);
 }
 
 /** Deterministic id so the same offer keeps its identity between searches. */
@@ -470,11 +465,12 @@ function assessVerification(
 // Relevance filtering — improved to filter out non-deal pages
 // ---------------------------------------------------------------------------
 
-function isRelevant(result: TavilyResult, term: string, pillar: string): boolean {
+function isRelevant(result: TavilyResult, term: string, pillar: string, userCity?: string): boolean {
   return isRelevantSearchResult(
     { title: result.title, url: result.url, content: result.content || "" },
     term,
     pillar,
+    userCity,
   );
 }
 
@@ -945,7 +941,7 @@ async function searchPillar(
   }));
 
   for (let i = 0; i < sourceResults.length; i++) {
-    if (!isRelevant(sourceResults[i], term, plan.pillar)) continue;
+    if (!isRelevant(sourceResults[i], term, plan.pillar, userLocation?.city)) continue;
     const deal = await extractDealFromResult(
       sourceResults[i],
       term,
