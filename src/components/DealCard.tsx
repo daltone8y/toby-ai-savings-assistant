@@ -50,6 +50,7 @@ const LOCATION_STYLES: Record<LocationLabel, { label: string; icon: typeof MapPi
   national: { label: 'National', icon: Tag, className: 'text-blue-400 bg-blue-500/10 border-blue-500/30' },
   'store-specific': { label: 'Store-Specific', icon: Store, className: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30' },
   unverified: { label: 'Location Not Verified', icon: ShieldQuestion, className: 'text-slate-400 bg-slate-500/10 border-slate-500/30' },
+  'outside-area': { label: 'Outside Your Area', icon: MapPin, className: 'text-orange-400 bg-orange-500/10 border-orange-500/30' },
 };
 
 const VERIFICATION_STYLES: Record<VerificationLabel, { label: string; icon: typeof ShieldCheck; className: string }> = {
@@ -350,16 +351,24 @@ export function DealCard({
           )}
         </div>
 
-        {deal.mapsUrl && (
-          <a
-            href={deal.mapsUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-400 hover:text-emerald-300 mb-3"
-          >
-            <MapPin className="w-3.5 h-3.5" />
-            Get Directions{deal.distance ? ` · ${deal.distance}` : ''}
-          </a>
+        {(deal.mapsUrl || deal.websiteUrl || deal.menuUrl || deal.reservationUrl) && (
+          <div className="flex flex-wrap gap-x-4 gap-y-1 mb-3">
+            {deal.mapsUrl && (
+              <a href={deal.mapsUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-400 hover:text-emerald-300">
+                <MapPin className="w-3.5 h-3.5" />
+                Get Directions{deal.distance ? ` · ${deal.distance}` : ''}
+              </a>
+            )}
+            {deal.websiteUrl && (
+              <a href={deal.websiteUrl} target="_blank" rel="noopener noreferrer" className="text-xs font-medium text-emerald-400 hover:text-emerald-300">Website</a>
+            )}
+            {deal.menuUrl && (
+              <a href={deal.menuUrl} target="_blank" rel="noopener noreferrer" className="text-xs font-medium text-emerald-400 hover:text-emerald-300">Menu</a>
+            )}
+            {deal.reservationUrl && (
+              <a href={deal.reservationUrl} target="_blank" rel="noopener noreferrer" className="text-xs font-medium text-emerald-400 hover:text-emerald-300">Reserve</a>
+            )}
+          </div>
         )}
 
         {/* Location note */}

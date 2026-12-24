@@ -88,7 +88,7 @@ const STREET_SUFFIX =
 
 const ADDRESS_RE = new RegExp(
   `(\\d{1,6}\\s+[A-Za-z0-9][A-Za-z0-9.'\\- ]{1,40}?\\b(?:${STREET_SUFFIX})\\.?)` +
-    "[,\\s]+([A-Za-z][A-Za-z .'\\-]{1,28}?),\\s*([A-Za-z]{2})\\b(?:\\s*(\\d{5})(?:-\\d{4})?)?",
+    "[,\\s]+(?:in\\s+)?([A-Za-z][A-Za-z .'\\-]{1,28}?),\\s*([A-Za-z]{2}|[A-Za-z ]{4,20}?)\\b(?:\\s+(\\d{5})(?:-\\d{4})?)?",
   "i",
 );
 
@@ -309,4 +309,18 @@ export function canShowExactDistance(
 export function describeUserArea(location: UserLocation): string {
   const parts = [location.city, location.state].filter(Boolean);
   return parts.join(", ");
+}
+
+/** True when text/URL names the user's own city + state (official location pages). */
+export function mentionsUserCity(text: string, city: string, state: string): boolean {
+  const c = city.trim().toLowerCase();
+  if (c.length < 3) return false;
+  const abbr = normalizeState(state);
+  const lower = text.toLowerCase();
+  const citySlug = c.replace(/[^a-z0-9]+/g, "-");
+  if (lower.includes(`/location/${citySlug}`) || lower.includes(`/${citySlug}/`)) return true;
+  const stateName = Object.entries(STATE_NAMES).find(([, v]) => v === abbr)?.[0];
+  return lower.includes(`${c}, ${abbr.toLowerCase()}`) ||
+    (!!stateName && lower.includes(`${c}, ${stateName}`)) ||
+    lower.includes(`${c} ${abbr.toLowerCase()} `);
 }

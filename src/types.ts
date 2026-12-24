@@ -4,7 +4,7 @@ export type Confidence = 'high' | 'medium' | 'low';
 
 export type SearchStatus = 'loading' | 'success' | 'no-results' | 'error';
 
-export type LocationLabel = 'local' | 'national' | 'store-specific' | 'unverified';
+export type LocationLabel = 'local' | 'national' | 'store-specific' | 'unverified' | 'outside-area';
 
 export type VerificationLabel = 'verified' | 'partially-verified' | 'unverified';
 
@@ -35,6 +35,9 @@ export interface Deal {
   distance?: string;
   /** Google Maps search/directions link for this local listing. */
   mapsUrl?: string;
+  websiteUrl?: string;
+  menuUrl?: string;
+  reservationUrl?: string;
   locationLabel: LocationLabel;
   locationNote: string;
   verificationLabel: VerificationLabel;
