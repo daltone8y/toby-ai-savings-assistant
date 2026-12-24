@@ -1,5 +1,7 @@
 import {
   deduplicateBySourceUrl,
+  deduplicateOffers,
+  isConversationalQuery,
   isRelevantSearchResult,
 } from "../supabase/functions/_shared/searchQuality.ts";
 
@@ -63,3 +65,28 @@ const kept = deduplicateBySourceUrl(sameMerchant);
 assert(kept.length === 2, "Distinct offers from one merchant should remain; tracking duplicates should collapse");
 
 console.log("Search quality checks passed.");
+
+// --- Dec 23 live-test regressions ---
+assert(isConversationalQuery("Hi Toby, how are you?"), "Greeting variant must not consume quota");
+assert(isConversationalQuery("hey Toby what's up"), "Casual greeting must not consume quota");
+assert(isConversationalQuery("thanks Toby"), "Thanks must not consume quota");
+assert(!isConversationalQuery("Hi Toby, find Pizza Hut deals"), "Shopping request with greeting must search");
+assert(!isConversationalQuery("dinner deals near me"), "Dinner search must search");
+
+const dupes = deduplicateOffers([
+  { sourceUrl: "https://groupon.com/deals/pizza-hut-5-off", businessName: "Pizza Hut $5 Off Coupon", merchant: "Pizza Hut", estimatedSavings: 5, offerType: "Coupon" },
+  { sourceUrl: "https://livingsocial.com/deals/pizza-hut-5-off", businessName: "$5 Off at Pizza Hut", merchant: "Pizza Hut", estimatedSavings: 5, offerType: "Coupon" },
+  { sourceUrl: "https://pizzahut.com/deals", businessName: "Pizza Hut Deals", merchant: "Pizza Hut", estimatedSavings: undefined, offerType: "Special" },
+  { sourceUrl: "https://hookedonharrys.com/location/ocala", businessName: "Harry's Seafood Bar & Grille", merchant: "Harry's", estimatedSavings: 30, offerType: "Special" },
+  { sourceUrl: "https://facebook.com/harrys.ocala", businessName: "Harry's Seafood Bar & Grille Ocala", merchant: "Harry's", estimatedSavings: 30, offerType: "Special" },
+]);
+assert(dupes.length === 3, `Duplicate coupons/businesses must collapse, got ${dupes.length}`);
+
+const junk = [
+  { title: "48 Verified Groupon Promo Codes", url: "https://groupon.com/coupons", content: "Browse verified promo codes and discount offers for restaurants and dinner deals near you today." },
+  { title: "Outback Steakhouse opens in Ocala", url: "https://352today.com/news/outback-ocala", content: "News article about a restaurant opening with dinner specials and deals mentioned for local diners." },
+  { title: "Eating Out on a Budget", url: "https://example.com/blog/eating-out", content: "Blog tips for dinner deals, restaurant discounts and saving money when eating out with family." },
+  { title: "Groupon UK dinner codes", url: "https://www.groupon.co.uk/dinner", content: "UK dinner discount codes and restaurant offers in pounds for customers across the United Kingdom." },
+  { title: "Restaurants in Ocala", url: "https://www.groupon.com/local/ocala/restaurants", content: "Browse restaurants in Ocala with dinner deals, discounts and local offers listed for you." },
+];
+for (const j of junk) assert(!isRelevantSearchResult(j, "dinner deals", "B"), `Junk must be filtered: ${j.title}`);

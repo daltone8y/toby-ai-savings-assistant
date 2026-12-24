@@ -140,9 +140,24 @@ export function extractSavings(content: string): {
   note: string;
   confidence: Confidence;
 } {
+  // Composite/aggregator pages listing many different dollar offers cannot
+  // support one savings amount for this result — show none rather than guess.
+  const explicitAmounts = [...content.matchAll(/\$\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)\s*(?:off|discount)\b/gi)]
+    .map((m) => toAmount(m[1])).filter((n) => Number.isFinite(n) && n > 0);
+  const distinctExplicit = [...new Set(explicitAmounts)];
+  if (distinctExplicit.length > 1) {
+    return {
+      note: "This page lists several different offers — Toby could not confirm one savings amount for this result. Check the source for current details.",
+      confidence: "medium",
+    };
+  }
+
+  // Explicit "$X off" is the offer itself; prefer it over a larger generic
+  // "save $Y" claim elsewhere on the page (Dec 23: $5 coupon claimed as $10).
   const patterns: Array<RegExp> = [
+    /\$\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)\s*(?:off|discount)\b/i,
     /save\s*(?:up\s*to\s*)?\$\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)/i,
-    /\$\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)\s*(?:off|discount|savings|saved|cash\s*back|cashback|rebate|bonus|credit)\b/i,
+    /\$\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)\s*(?:savings|saved|cash\s*back|cashback|rebate|bonus|credit)\b/i,
     /\$\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)\s*back\b/i,
   ];
 
@@ -151,6 +166,9 @@ export function extractSavings(content: string): {
     if (!match) continue;
     const amount = toAmount(match[1]);
     if (!Number.isFinite(amount) || amount <= 0) continue;
+    // A gift-card denomination / spend amount is not savings.
+    const around = content.slice(Math.max(0, (match.index ?? 0) - 40), (match.index ?? 0) + match[0].length + 40);
+    if (/gift\s*card/i.test(around) && !/\boff\b/i.test(match[0])) continue;
     return {
       amount,
       note: "Dollar-amount discount found in the source — your actual savings depend on what you buy",
@@ -168,7 +186,7 @@ export function extractSavings(content: string): {
     const match = content.match(pattern);
     if (!match) continue;
     const pct = Number.parseInt(match[1], 10);
-    if (!Number.isFinite(pct) || pct <= 0) continue;
+    if (!Number.isFinite(pct) || pct <= 0 || pct > 100) continue;
     return {
       note: `${pct}% off mentioned in the source — the dollar amount depends on your purchase`,
       confidence: "medium",

@@ -70,3 +70,11 @@ if (failures > 0) {
   process.exit(1);
 }
 console.log("extraction checks passed");
+
+// Dec 23: explicit $5 off must not be inflated by a larger "save" claim elsewhere on a composite page
+check("explicit off beats inflated save", extractSavings("$5 off your order. Save $10 with other offers.").amount, 5);
+check("multiple distinct offers no amount", extractSavings("$5 off pizza. $20 off catering. $15 off wings.").amount, undefined);
+check("percent over 100 rejected", extractSavings("Get 150% off everything").amount, undefined);
+if (/150%/.test(extractSavings("Get 150% off everything").note)) { failures++; console.error("FAIL >100% note"); }
+check("gift card denomination is not savings", extractSavings("Buy a $100 gift card and get a bonus card").amount, undefined);
+if (failures > 0) { console.error(`\n${failures} extraction check(s) failed`); process.exit(1); }

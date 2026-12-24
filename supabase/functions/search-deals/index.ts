@@ -4,7 +4,7 @@ import { jsonResponse, resolveCors } from "../_shared/cors.ts";
 import { sealJson, getUnlockSecret, type SecretStore } from "../_shared/crypto.ts";
 import { clientIp, consumeRateLimit } from "../_shared/rateLimit.ts";
 import { extractExpirationDate, extractSavings } from "../_shared/extraction.ts";
-import { isRelevantSearchResult, deduplicateBySourceUrl } from "../_shared/searchQuality.ts";
+import { isRelevantSearchResult, deduplicateOffers, isConversationalQuery } from "../_shared/searchQuality.ts";
 import {
   canShowExactDistance,
   describeUserArea,
@@ -137,11 +137,6 @@ const PILLAR_CONFIG = [
 // Utility helpers
 // ---------------------------------------------------------------------------
 
-/** Recognize short conversational voice commands before deal search. */
-function isConversationalGreeting(value: string): boolean {
-  const normalized = value.toLowerCase().replace(/[’]/g, "'").replace(/[.,!?;:]+/g, " ").replace(/\s+/g, " ").trim();
-  return /^(?:(?:hey|hi|hello|yo|howdy|good morning|good afternoon|good evening|good night|what's up|what is up|how are you|thanks|thank you)(?:\s+(?:there|toby|buddy))?|(?:hey|hi|hello|yo)\s+toby)$/.test(normalized);
-}
 function extractHostname(url: string): string {
   try {
     return new URL(url).hostname.replace(/^www\./, "");
@@ -327,9 +322,10 @@ function detectLocation(
   // Pillar B (Local Deals) — needs real evidence of local specificity
   if (pillar === "B") {
     // Evidence that a specific store/location is mentioned
-    const hasSpecificLocation =
-      /in\s+your\s+area|at\s+your\s+local|near\s+you/.test(content) ||
-      (!!zipCode && content.includes(zipCode));
+    // A ZIP appearing in a result, or generic "near you" copy, is not proof
+    // this offer is near the user. Local status comes from assessDealArea
+    // comparing a real address to the user's saved city/ZIP (same-metro).
+    const hasSpecificLocation = false;
 
     // Check if a favorite store is specifically mentioned
     const mentionedStores = (favoriteStores || []).filter((store) => {
@@ -527,9 +523,9 @@ function isRelevant(result: TavilyResult, term: string, pillar: string): boolean
 // ---------------------------------------------------------------------------
 
 function deduplicateDeals(deals: DealResult[]): DealResult[] {
-  // Keep distinct offers from the same merchant. Only collapse the same
-  // source URL; the previous name-prefix rule hid separate promotions.
-  return deduplicateBySourceUrl(deals);
+  // Collapse the same coupon syndicated across aggregators and the same
+  // business listed twice; distinct offers from one merchant remain.
+  return deduplicateOffers(deals);
 }
 
 // ---------------------------------------------------------------------------
@@ -796,6 +792,10 @@ async function extractDealFromResult(
   }
 
   const expirationDate = extractExpirationDate(content);
+  // Expired offers are not deals. Never charge a search to show one.
+  if (pillar !== "D" && expirationDate && /may be expired/i.test(expirationDate)) {
+    return null;
+  }
   const location = detectLocation(result, pillar, zipCode, favoriteStores);
   const area = await assessDealArea(
     content,
@@ -813,7 +813,7 @@ async function extractDealFromResult(
   // Local-deal searches should always offer a Maps lookup when the user's
   // saved city/state is known. A verified address is preferred; otherwise
   // search the result title in the user's city without inventing a distance.
-  const mapsUrl = pillar === "B" && mapsQuery
+  const mapsUrl = (pillar === "B" || area.isLocal) && mapsQuery
     ? `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(mapsQuery)}`
     : undefined;
 
@@ -854,7 +854,8 @@ async function extractDealFromResult(
     businessName: cleanTitle(result.title),
     merchant,
     description: truncateDescription(content) || result.title,
-    estimatedSavings: savings.amount,
+    // Prefer no amount over an unverified one (Dec 23: Harry's $30 x3).
+    estimatedSavings: verification.label === "unverified" ? undefined : savings.amount,
     savingsNote: savings.note,
     savingsConfidence: savings.confidence,
     hasPromo: !!redeemableCode,
@@ -1027,7 +1028,7 @@ Deno.serve(async (req: Request) => {
 
     // Greetings are handled as conversation, not shopping searches. This path
     // does not reserve a quota slot or call Tavily.
-    if (isConversationalGreeting(term)) {
+    if (isConversationalQuery(term)) {
       const quotaSnapshot = await readQuota(supabase, user.id, isOwner);
       const quota = quotaSnapshot ? toQuotaView(quotaSnapshot) : null;
       return jsonResponse({
@@ -1233,7 +1234,12 @@ Deno.serve(async (req: Request) => {
       "partially-verified": 1,
       unverified: 2,
     };
+    const aggregator = /(groupon|livingsocial|retailmenot|coupons\.com|slickdeals|tripadvisor)/i;
     dedupedDeals.sort((a, b) => {
+      // Official/business sources ahead of aggregator copies of the same offer.
+      const aggA = aggregator.test(a.sourceName) ? 1 : 0;
+      const aggB = aggregator.test(b.sourceName) ? 1 : 0;
+      if (aggA !== aggB) return aggA - aggB;
       // Put actionable offers found in the user's area ahead of national ones.
       if (a.isLocal !== b.isLocal) return a.isLocal ? -1 : 1;
       const va = verificationOrder[a.verificationLabel];
@@ -1252,14 +1258,16 @@ Deno.serve(async (req: Request) => {
     );
 
     const dealsWithSavings = dedupedDeals.filter((d) => d.estimatedSavings != null);
-    const totalSavings = dealsWithSavings.reduce((sum, d) => sum + (d.estimatedSavings || 0), 0);
+    // Never sum savings across results: duplicates/composite pages inflated
+    // totals ($101 Harry's, $32.50 for three $5 coupons). Amounts are
+    // per-offer and source-reported only.
     const verifiedCount = dedupedDeals.filter((d) => d.verificationLabel === "verified").length;
 
     let summary: string;
     if (dedupedDeals.length === 0) {
       summary = `Toby searched across all 4 savings pillars for "${term}" but couldn't find any active deals or offers right now. Try a more specific search term, or check back later as new deals appear regularly.`;
     } else if (dealsWithSavings.length > 0) {
-      summary = `Toby found ${dedupedDeals.length} result${dedupedDeals.length === 1 ? "" : "s"} for "${term}" across ${pillarsWithResults.length} savings categor${pillarsWithResults.length === 1 ? "y" : "ies"}. ${dealsWithSavings.length} include specific savings amounts totaling $${totalSavings.toFixed(2)}${verifiedCount > 0 ? `, and ${verifiedCount} have verified offer details` : ""}. Always verify offers are still active before purchasing.`;
+      summary = `Toby found ${dedupedDeals.length} result${dedupedDeals.length === 1 ? "" : "s"} for "${term}" across ${pillarsWithResults.length} savings categor${pillarsWithResults.length === 1 ? "y" : "ies"}. ${dealsWithSavings.length} list a specific savings amount in the source${verifiedCount > 0 ? `, and ${verifiedCount} have verified offer details` : ""}. Amounts are per offer, not added together — always verify offers are still active before purchasing.`;
     } else {
       summary = `Toby found ${dedupedDeals.length} possible offer${dedupedDeals.length === 1 ? "" : "s"} for "${term}" across ${pillarsWithResults.length} savings categor${pillarsWithResults.length === 1 ? "y" : "ies"}, but could not confirm a specific dollar savings amount from the available page content. Toby will show the details it could extract; offers should be confirmed before purchase.`;
     }
