@@ -36,7 +36,7 @@ const SOCIAL_REVIEW_HOSTS = [
   "twitter.com", "youtube.com", "yelp.com", "tripadvisor.com", "zomato.com",
   "foursquare.com", "nextdoor.com",
 ];
-const GUIDE_HOSTS = ["nears.me", "restaurantji.com", "chamberofcommerce.com", "mapquest.com", "yellowpages.com", "superpages.com"];
+const GUIDE_HOSTS = ["nears.me", "findglocal.com", "restaurantji.com", "chamberofcommerce.com", "mapquest.com", "yellowpages.com", "superpages.com"];
 const AGGREGATOR_HOSTS = [
   "groupon.com", "livingsocial.com", "retailmenot.com", "coupons.com",
   "slickdeals.net", "couponfollow.com", "bradsdeals.com", "restaurant.com",
@@ -154,11 +154,19 @@ export function extractMerchantName(result: SearchResultText, businessName?: str
     const re = new RegExp(`\\b${name.replace(/['’]/g, "['’]").replace(/\s+/g, "\\s+")}\\b`, "i");
     if (re.test(title) || re.test(content)) return name;
   }
-  const atMatch = `${title}. ${content}`.match(/\bat\s+((?:The\s+)?[A-Z][A-Za-z'’&]+(?:\s+(?:[A-Z][A-Za-z'’&]+|on|and|&)){0,4})/);
+  const atMatch = `${title}. ${content}`.match(/\bat\s+((?:The\s+)?[A-Z][A-Za-z'’&-]+(?:\s+(?:[A-Z][A-Za-z'’&-]+|on|and|&)){0,4})/);
   if (atMatch) {
-    const name = atMatch[1].replace(/\s+(on|and|&)$/i, "").trim();
-    if (!/^(the\s+)?(participating|select|your|a|an)$/i.test(name) && name.length >= 3) return name;
+    const name = atMatch[1].replace(/\s+(on|and|&)$/i, "").replace(/-+$/, "").trim();
+    // A single bare word after "at" is usually a place ("at Ocala"), not a
+    // business; possessives ("at Harry's") and multi-word names are fine.
+    if (!/^(the\s+)?(participating|select|your|a|an)$/i.test(name) && name.length >= 3 &&
+        (name.includes(" ") || /['’]/.test(name))) return name;
   }
+  // Business-name title ("Carrabba's Italian Grill") beats a domain guess.
+  const titleName = title.split(/\s*[|::]\s*/)[0].trim();
+  if (/^[A-Z][A-Za-z'’&-]+(?:\s+(?:[A-Z][A-Za-z'’&-]+|on|and|&)){1,5}$/.test(titleName) &&
+      !/^(best|top|reservations?|events?|menu|specials?|home|welcome)\b/i.test(titleName) &&
+      !isListicleResult(result)) return titleName;
   const host = hostOf(result.url);
   if (host && !isSocialOrReviewHost(host) && !isGuideHost(host) && !isAggregatorHost(host) && !isListicleResult(result)) {
     const core = rootDomain(host).split(".")[0];
@@ -362,6 +370,7 @@ export function deduplicateOffers<T extends OfferLike>(items: T[]): T[] {
   const mergeInto = (kept: T, dup: T): void => {
     const k = kept as OfferLike;
     const d = dup as OfferLike;
+    if (k.distance == null && d.distance != null && d.locationNote) k.locationNote = d.locationNote;
     for (const field of ["distance", "distanceMiles", "mapsUrl", "websiteUrl", "menuUrl", "reservationUrl", "expirationDate", "offerType"] as const) {
       if (k[field] == null && d[field] != null) (k as unknown as Record<string, unknown>)[field] = d[field];
     }
@@ -542,6 +551,7 @@ export function extractActionLinks(content: string, baseUrl: string): { menuUrl?
     try { url = new URL(rawUrl, baseUrl).toString(); } catch { return; }
     const host = hostOf(url);
     if (/google\.com$/.test(host) || isSocialOrReviewHost(host)) return;
+    if (/\.(png|jpe?g|gif|svg|webp|ico|css|js)(\?|$)/i.test(url)) return;
     const hay = `${text} ${url}`.toLowerCase();
     if (!out.menuUrl && (/\bmenus?\b/.test(hay) || /\/(menus?)(\/|$|\?)/.test(url.toLowerCase()))) out.menuUrl = url;
     if (!out.reservationUrl && (/\b(reserv\w*|book a table|make a reservation)\b/.test(hay) ||

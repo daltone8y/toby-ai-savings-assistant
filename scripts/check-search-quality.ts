@@ -210,3 +210,15 @@ const bonus = extractSavings("Buy $100 in gift cards and get a FREE $30 bonus gi
 assert(bonus.amount === 30, `Explicit $30 bonus must show as $30, got ${bonus.amount}`);
 assert(extractSavings("Gift cards available in $25, $50 and $100 amounts for dinner").amount === undefined, "Gift-card denominations are not savings");
 console.log("Named-local and dinner-junk regression checks passed.");
+
+// Merchant/Maps/reserve flaws spotted in the v39 dinner re-test.
+assert(extractMerchantName({ title: "Carrabba's Italian Grill", url: "https://locations.carrabbas.com/florida/ocala/2370-sw-college-rd", content: "Dinner specials and happy hour at Ocala, Florida location. Gift card bonus offer available now for guests." }) === "Carrabba's Italian Grill", "Merchant must not be the city 'Ocala'");
+assert(extractMerchantName({ title: "Cantina", url: "https://cantina.example.com/", content: "Happy hour specials at Cantina Tex-Mex & Tequila in Ocala this week for dinner guests." }) === "Cantina Tex-Mex & Tequila", "Hyphenated merchant names stay whole");
+assert(!extractActionLinks("[Reserve](https://example.com/assets/reserved_sign.png)", "https://example.com/").reservationUrl, "An image file is not a reservation link");
+assert(isJunkDealSource({ title: "Cantina Tex-Mex Ocala", url: "https://www.findglocal.com/US/Ocala/123/Cantina", content: "Dinner deals and happy hour specials in Ocala Florida for local diners." }), "findglocal guide listing is dinner junk");
+const noteMerged = deduplicateOffers([
+  { sourceUrl: "https://theblacksheeponbroadwayocala.com/events", businessName: "Best Restaurant Ocala, FL", merchant: "The Black Sheep On Broadway", isLocal: true, locationNote: "Ocala, FL — in your city. Exact distance needs a street address in the listing." },
+  { sourceUrl: "https://theblacksheeponbroadwayocala.com/", businessName: "The Black Sheep on Broadway", merchant: "The Black Sheep On Broadway", isLocal: true, distance: "1.9 miles away", distanceMiles: 1.9, locationNote: "123 Broadway, Ocala, FL — 1.9 miles away from your saved ZIP 34471." },
+]);
+assert(noteMerged.length === 1 && noteMerged[0].distanceMiles === 1.9 && /1\.9 miles/.test(noteMerged[0].locationNote || ""), "Merged distance must carry its matching location note");
+console.log("v39 re-test flaw regression checks passed.");
