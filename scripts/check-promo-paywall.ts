@@ -149,6 +149,7 @@ assert.match(modalSource, /onCheckoutStart\(trigger, sessionData\.session\.user\
 
 const plansSource = readFileSync(new URL('../supabase/functions/_shared/plans.ts', import.meta.url), 'utf8');
 const checkoutSource = readFileSync(new URL('../supabase/functions/create-checkout-session/index.ts', import.meta.url), 'utf8');
+const sharedCheckoutSource = readFileSync(new URL('../supabase/functions/_shared/checkout.ts', import.meta.url), 'utf8');
 assert.match(plansSource, /monthlySearches: 50/);
 assert.match(plansSource, /monthlyPriceCents: 799/);
 assert.match(plansSource, /annualPriceCents: 5999/);
@@ -157,7 +158,7 @@ assert.ok(modalSource.includes('$59.99 / year'), 'annual Plus price must be $59.
 assert.ok(modalSource.includes('50 successful searches every month'), 'both billing intervals must promise 50 searches each month');
 assert.ok(modalSource.includes('body: { interval: billingInterval }'), 'the selected billing interval must be sent to checkout');
 assert.ok(checkoutSource.includes('interval === "year" ? 5999 : 799'), 'checkout must validate the exact approved price for each interval');
-assert.ok(checkoutSource.includes('?.interval === interval'), 'checkout must reject a price with the wrong recurring interval');
+assert.match(sharedCheckoutSource, /\.interval ===\s*deps\.interval/, 'shared checkout orchestration must reject a price with the wrong recurring interval');
 assert.ok(checkoutSource.includes('metadata[billing_interval]') && checkoutSource.includes('subscription_data[metadata][billing_interval]'), 'checkout must record the selected billing interval in both Stripe session and subscription metadata');
 assert.ok(checkoutSource.includes('toby_plus_annual'), 'annual checkout must use its own Stripe lookup key');
 assert.ok(checkoutSource.includes('toby_plus_monthly'), 'monthly checkout must retain its own Stripe lookup key');
