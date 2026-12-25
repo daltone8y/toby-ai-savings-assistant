@@ -36,6 +36,7 @@ export function TobyTurnstile({ onVerify, onError, retryKey }: Props) {
     let script: HTMLScriptElement | null = null;
     let handleLoad: (() => void) | null = null;
     let handleError: (() => void) | null = null;
+    let loadTimeout: number | null = null;
 
     const fail = () => {
       if (cancelled) return;
@@ -84,18 +85,28 @@ export function TobyTurnstile({ onVerify, onError, retryKey }: Props) {
       }
 
       handleLoad = () => {
+        if (loadTimeout !== null) window.clearTimeout(loadTimeout);
         if (cancelled) return;
         renderWidget();
       };
-      handleError = fail;
+      handleError = () => {
+        if (loadTimeout !== null) window.clearTimeout(loadTimeout);
+        fail();
+      };
       script.addEventListener('load', handleLoad, { once: true });
       script.addEventListener('error', handleError, { once: true });
       if (!script.isConnected) document.head.appendChild(script);
-      if (window.turnstile) renderWidget();
+      loadTimeout = window.setTimeout(fail, 15000);
+      if (window.turnstile) {
+        window.clearTimeout(loadTimeout);
+        loadTimeout = null;
+        renderWidget();
+      }
     }
 
     return () => {
       cancelled = true;
+      if (loadTimeout !== null) window.clearTimeout(loadTimeout);
       if (script && handleLoad) script.removeEventListener('load', handleLoad);
       if (script && handleError) script.removeEventListener('error', handleError);
       if (widgetId.current && window.turnstile) {
