@@ -159,7 +159,7 @@ assert.ok(modalSource.includes('50 successful searches every month'), 'both bill
 assert.ok(modalSource.includes('body: { interval: billingInterval }'), 'the selected billing interval must be sent to checkout');
 assert.ok(checkoutSource.includes('interval === "year" ? 5999 : 799'), 'checkout must validate the exact approved price for each interval');
 assert.match(sharedCheckoutSource, /\.interval ===\s*deps\.interval/, 'shared checkout orchestration must reject a price with the wrong recurring interval');
-assert.ok(checkoutSource.includes('metadata[billing_interval]') && checkoutSource.includes('subscription_data[metadata][billing_interval]'), 'checkout must record the selected billing interval in both Stripe session and subscription metadata');
+assert.ok(sharedCheckoutSource.includes('metadata[billing_interval]') && sharedCheckoutSource.includes('subscription_data[metadata][billing_interval]'), 'shared checkout orchestration must record the selected billing interval in both Stripe session and subscription metadata');
 assert.ok(checkoutSource.includes('toby_plus_annual'), 'annual checkout must use its own Stripe lookup key');
 assert.ok(checkoutSource.includes('toby_plus_monthly'), 'monthly checkout must retain its own Stripe lookup key');
 
