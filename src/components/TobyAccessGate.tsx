@@ -159,7 +159,7 @@ export function TobyAccessGate({ children }: Props) {
   const submitAuth = async (event: FormEvent) => {
     event.preventDefault();
     if (!client) return;
-    if (!captchaToken) {
+    if (mode !== 'reset' && !captchaToken) {
       setError('Please complete the security check before continuing.');
       return;
     }
