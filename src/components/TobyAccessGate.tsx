@@ -48,10 +48,14 @@ export function TobyAccessGate({ children }: Props) {
   const [error, setError] = useState('');
   const [captchaToken, setCaptchaToken] = useState('');
   const [captchaResetKey, setCaptchaResetKey] = useState(0);
+  const [captchaLoadError, setCaptchaLoadError] = useState(false);
+  const [captchaRetryKey, setCaptchaRetryKey] = useState(0);
 
   useEffect(() => {
     setCaptchaToken('');
+    setCaptchaLoadError(false);
     setCaptchaResetKey(value => value + 1);
+    setCaptchaRetryKey(value => value + 1);
   }, [mode]);
 
   useEffect(() => {
@@ -272,7 +276,28 @@ export function TobyAccessGate({ children }: Props) {
           </span>
           {mode === 'signup' && <span className="text-xs text-slate-500">At least 8 characters.</span>}
         </label>}
-        <TobyTurnstile key={captchaResetKey} onVerify={setCaptchaToken} />
+        <TobyTurnstile
+          key={captchaResetKey}
+          onVerify={setCaptchaToken}
+          onError={() => setCaptchaLoadError(true)}
+          retryKey={captchaRetryKey}
+        />
+        {captchaLoadError && (
+          <div role="alert" aria-live="assertive" className="space-y-2 text-center text-sm text-red-300">
+            <p>The security check couldn't load. Check your connection and try again.</p>
+            <button
+              type="button"
+              onClick={() => {
+                setCaptchaLoadError(false);
+                setCaptchaToken('');
+                setCaptchaRetryKey(value => value + 1);
+              }}
+              className="rounded-lg border border-red-300/40 px-3 py-2 text-red-200 hover:bg-slate-800"
+            >
+              Retry security check
+            </button>
+          </div>
+        )}
         {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
         {message && <p className="text-sm text-emerald-300">{message}</p>}
         <button disabled={saving || !captchaToken} className="w-full rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 py-3 font-bold text-slate-950">{saving ? 'Please wait…' : mode === 'signup' ? 'Create free account' : mode === 'forgot' ? 'Send reset link' : 'Sign in'}</button>
