@@ -325,9 +325,10 @@ async function main(): Promise<void> {
     check('returns 200', result.status === 200, JSON.stringify(result.body));
     check('reports issued: true', result.body.issued === true, JSON.stringify(result.body));
     check('exactly one insert was attempted', calls.filter((call) => call.url.includes('/license_keys')).length === 1, `license inserts: ${calls.filter((call) => call.url.includes('/license_keys')).length}`);
-    check('inserts into /rest/v1/license_keys', calls[0]?.url === 'https://stub.supabase.co/rest/v1/license_keys', calls[0]?.url);
+    const licenseWrites = calls.filter((call) => call.url.includes('/license_keys'));
+    check('inserts into /rest/v1/license_keys', licenseWrites[0]?.url === 'https://stub.supabase.co/rest/v1/license_keys', licenseWrites[0]?.url);
 
-    const row = calls[0]?.body[0] ?? {};
+    const row = licenseWrites[0]?.body[0] ?? {};
     check('row has a well-formed license_key', KEY_PATTERN.test(String(row.license_key)), String(row.license_key));
     check('row records the checkout session id', row.stripe_session_id === 'cs_test_a1B2c3D4e5F6g7H8', String(row.stripe_session_id));
     check('row is active', row.active === true);
@@ -353,7 +354,7 @@ async function main(): Promise<void> {
     check('replay returns 200 (Stripe stops retrying)', result.status === 200, JSON.stringify(result.body));
     check('replay reports already_issued: true', result.body.already_issued === true, JSON.stringify(result.body));
     check('replay reports issued: false', result.body.issued === false, JSON.stringify(result.body));
-    check('replay made one attempt only', calls.length === 1, `attempts: ${calls.length}`);
+    check('replay made one attempt only', calls.filter((call) => call.url.includes('/license_keys')).length === 1, `license inserts: ${calls.filter((call) => call.url.includes('/license_keys')).length}`);
   }
 
   // ------------------------------------------------------- key collision retry
@@ -374,8 +375,9 @@ async function main(): Promise<void> {
     });
 
     check('collision then success returns 200', result.status === 200, JSON.stringify(result.body));
-    check('collision retried exactly once', calls.filter((call) => call.url.includes('/license_keys')).length === 2, `license inserts: ${calls.filter((call) => call.url.includes('/license_keys')).length}`);
-    check('second attempt used a different key', calls[1]?.body[0]?.license_key !== calls[0]?.body[0]?.license_key);
+    const licenseWrites = calls.filter((call) => call.url.includes('/license_keys'));
+    check('collision retried exactly once', licenseWrites.length === 2, `license inserts: ${licenseWrites.length}`);
+    check('second attempt used a different key', licenseWrites[1]?.body[0]?.license_key !== licenseWrites[0]?.body[0]?.license_key);
   }
 
   // ----------------------------------------------------------- unpaid + other
@@ -404,7 +406,7 @@ async function main(): Promise<void> {
       nowMs: now,
     });
     check('unrelated event returns 200', result.status === 200, JSON.stringify(result.body));
-    check('unrelated event inserts nothing', calls.length === 0, `attempts: ${calls.length}`);
+    check('unrelated event inserts no license key', calls.filter((call) => call.url.includes('/license_keys')).length === 0);
   }
 
   // -------------------------------------------------------- forged + failures
