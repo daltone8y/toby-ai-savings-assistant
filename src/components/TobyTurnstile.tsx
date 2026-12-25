@@ -46,9 +46,9 @@ export function TobyTurnstile({ onVerify }: Props) {
         script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
         script.async = true;
         script.defer = true;
-        document.head.appendChild(script);
       }
-      script.addEventListener('load', renderWidget);
+      script.addEventListener('load', renderWidget, { once: true });
+      if (!script.isConnected) document.head.appendChild(script);
       if (window.turnstile) renderWidget();
     }
 
