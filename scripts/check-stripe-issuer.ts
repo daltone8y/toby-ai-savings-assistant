@@ -307,7 +307,7 @@ async function main(): Promise<void> {
       nowMs: now,
     });
     check('test-mode event is acknowledged and ignored', result.status === 200 && result.body.ignored === 'test_mode_event', JSON.stringify(result.body));
-    check('test-mode event writes no production rows', calls.every((call) => call.method === 'GET') === false ? false : true, `unexpected calls: ${calls.length}`);
+    check('test-mode event writes no production rows', calls.length === 0, `unexpected calls: ${calls.length}`);
   }
 
   // -------------------------------------------------- happy path: paid -> key
