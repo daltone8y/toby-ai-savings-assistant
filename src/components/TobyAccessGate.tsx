@@ -3,6 +3,7 @@ import type { Session } from '@supabase/supabase-js';
 import { Eye, EyeOff } from 'lucide-react';
 import { getSupabaseClient } from '@/utils/supabase';
 import { LandingHero, LandingDetails } from '@/components/LandingContent';
+import { TobyTurnstile } from '@/components/TobyTurnstile';
 
 interface Profile {
   first_name: string;
@@ -45,6 +46,17 @@ export function TobyAccessGate({ children }: Props) {
   const [bio, setBio] = useState('');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [captchaToken, setCaptchaToken] = useState('');
+  const [captchaResetKey, setCaptchaResetKey] = useState(0);
+  const [captchaLoadError, setCaptchaLoadError] = useState(false);
+  const [captchaRetryKey, setCaptchaRetryKey] = useState(0);
+
+  useEffect(() => {
+    setCaptchaToken('');
+    setCaptchaLoadError(false);
+    setCaptchaResetKey(value => value + 1);
+    setCaptchaRetryKey(value => value + 1);
+  }, [mode]);
 
   useEffect(() => {
     if (!client) { setChecking(false); return; }
@@ -151,10 +163,14 @@ export function TobyAccessGate({ children }: Props) {
   const submitAuth = async (event: FormEvent) => {
     event.preventDefault();
     if (!client) return;
+    if (mode !== 'reset' && !captchaToken) {
+      setError('Please complete the security check before continuing.');
+      return;
+    }
     setError(''); setMessage(''); setSaving(true);
     try {
       if (mode === 'forgot') {
-        const { error: authError } = await client.auth.resetPasswordForEmail(email.trim(), { redirectTo: `${window.location.origin}/` });
+        const { error: authError } = await client.auth.resetPasswordForEmail(email.trim(), { redirectTo: `${window.location.origin}/`, captchaToken });
         if (authError) throw authError;
         setMessage('If an account exists for that email, a password reset link has been sent. Check your inbox.');
       } else if (mode === 'reset') {
@@ -164,17 +180,21 @@ export function TobyAccessGate({ children }: Props) {
         setMode('signin');
         setMessage('Password updated successfully. You can continue into Toby.');
       } else if (mode === 'signup') {
-        const { data, error: authError } = await client.auth.signUp({ email: email.trim(), password });
+        const { data, error: authError } = await client.auth.signUp({ email: email.trim(), password, options: { captchaToken } });
         if (authError) throw authError;
         if (!data.session) setMessage('Check your email for the confirmation link, then return here to sign in.');
         else setMessage('Account created. Finish your Toby profile below.');
       } else {
-        const { error: authError } = await client.auth.signInWithPassword({ email: email.trim(), password });
+        const { error: authError } = await client.auth.signInWithPassword({ email: email.trim(), password, options: { captchaToken } });
         if (authError) throw authError;
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sign-in could not be completed.');
-    } finally { setSaving(false); }
+    } finally {
+      setSaving(false);
+      setCaptchaToken('');
+      setCaptchaResetKey(value => value + 1);
+    }
   };
 
   const saveProfile = async (event: FormEvent) => {
@@ -256,9 +276,31 @@ export function TobyAccessGate({ children }: Props) {
           </span>
           {mode === 'signup' && <span className="text-xs text-slate-500">At least 8 characters.</span>}
         </label>}
+        <TobyTurnstile
+          key={captchaResetKey}
+          onVerify={setCaptchaToken}
+          onError={() => setCaptchaLoadError(true)}
+          retryKey={captchaRetryKey}
+        />
+        {captchaLoadError && (
+          <div role="alert" aria-live="assertive" className="space-y-2 text-center text-sm text-red-300">
+            <p>The security check couldn't load. Check your connection and try again.</p>
+            <button
+              type="button"
+              onClick={() => {
+                setCaptchaLoadError(false);
+                setCaptchaToken('');
+                setCaptchaRetryKey(value => value + 1);
+              }}
+              className="rounded-lg border border-red-300/40 px-3 py-2 text-red-200 hover:bg-slate-800"
+            >
+              Retry security check
+            </button>
+          </div>
+        )}
         {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
         {message && <p className="text-sm text-emerald-300">{message}</p>}
-        <button disabled={saving} className="w-full rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 py-3 font-bold text-slate-950">{saving ? 'Please wait…' : mode === 'signup' ? 'Create free account' : mode === 'forgot' ? 'Send reset link' : 'Sign in'}</button>
+        <button disabled={saving || !captchaToken} className="w-full rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 py-3 font-bold text-slate-950">{saving ? 'Please wait…' : mode === 'signup' ? 'Create free account' : mode === 'forgot' ? 'Send reset link' : 'Sign in'}</button>
         {mode === 'signin' && <button type="button" onClick={() => {setMode('forgot');setError('');setMessage('');}} className="w-full text-sm text-emerald-300 py-1">Forgot password?</button>}
         {mode === 'forgot' && <button type="button" onClick={() => {setMode('signin');setError('');setMessage('');}} className="w-full text-sm text-slate-400 py-1">Back to sign in</button>}
       </form>

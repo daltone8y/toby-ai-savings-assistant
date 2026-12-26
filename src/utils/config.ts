@@ -12,6 +12,7 @@ export interface TobyRuntimeConfig {
   supabaseUrl?: string;
   supabaseAnonKey?: string;
   stripePaymentLink?: string;
+  turnstileSiteKey?: string;
 }
 
 declare global {
@@ -40,6 +41,11 @@ export function getSupabaseUrl(): string {
 /** Supabase anon (public) key — safe to ship to browsers. */
 export function getSupabaseAnonKey(): string {
   return pick(runtimeConfig().supabaseAnonKey, import.meta.env.VITE_SUPABASE_ANON_KEY);
+}
+
+/** Public Cloudflare Turnstile site key used by Supabase Auth CAPTCHA. */
+export function getTurnstileSiteKey(): string {
+  return pick(runtimeConfig().turnstileSiteKey, import.meta.env.VITE_TURNSTILE_SITE_KEY) || '0x4AAAAAAHADm09KmR41e90R';
 }
 
 /** Stripe payment link for the lifetime pass. */

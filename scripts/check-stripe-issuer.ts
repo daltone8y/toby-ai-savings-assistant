@@ -68,22 +68,51 @@ function sessionEvent(
 
 interface Captured {
   url: string;
+  method: string;
   body: Array<Record<string, unknown>>;
 }
 
-/** Stub PostgREST: records inserts and replies with a scripted sequence. */
+/**
+ * Stub PostgREST by operation, not by raw request order.
+ *
+ * The real webhook now performs several GETs (event replay/watermark and
+ * subscription/hold lookups) before its writes. Treating those reads as the
+ * first scripted write response made the old tests feed 201/409/500 bodies
+ * to GET requests, causing false database-read failures. Reads return valid
+ * empty JSON arrays; bookkeeping/subscription writes succeed; scripted
+ * responses are reserved for the license_keys insert being tested.
+ */
 function stubFetch(responses: Array<{ status: number; text?: string }>) {
   const calls: Captured[] = [];
   let index = 0;
 
-  const impl = (async (url: string, init: RequestInit) => {
+  const impl = (async (url: string, init: RequestInit = {}) => {
+    const requestUrl = String(url);
+    const method = init.method ?? "GET";
     calls.push({
-      url: String(url),
+      url: requestUrl,
+      method,
       body: init.body ? JSON.parse(String(init.body)) as Array<Record<string, unknown>> : [],
     });
-    const scripted = responses[Math.min(index, responses.length - 1)];
+
+    if (method === "GET") {
+      return new Response("[]", {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+
+    // These writes are side effects of the current webhook architecture,
+    // not the license-key insert whose collision/failure is under test.
+    if (requestUrl.includes("/stripe_webhook_events") ||
+        requestUrl.includes("/subscriptions?on_conflict=") ||
+        requestUrl.includes("/stripe_billing_holds")) {
+      return new Response("", { status: 201 });
+    }
+
+    const scripted = responses[Math.min(index, responses.length - 1)] ?? { status: 201 };
     index += 1;
-    return new Response(scripted.text ?? '', { status: scripted.status });
+    return new Response(scripted.text ?? "", { status: scripted.status });
   }) as unknown as typeof fetch;
 
   return { impl, calls };
@@ -215,7 +244,12 @@ async function main(): Promise<void> {
       supabaseUrl: 'https://stub.supabase.co',
       serviceRoleKey: 'service-role-key',
       webhookSecret: SECRET,
-      fetchImpl: (async () => new Response('', { status: 201 })) as typeof fetch,
+      fetchImpl: (async (url: string, init: RequestInit = {}) => {
+        if ((init.method ?? "GET") === "GET") {
+          return new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } });
+        }
+        return new Response("", { status: 201 });
+      }) as typeof fetch,
       nowMs: now,
     });
     check('subscription-deleted event is acknowledged', canceled.status === 200, JSON.stringify(canceled.body));
@@ -273,7 +307,7 @@ async function main(): Promise<void> {
       nowMs: now,
     });
     check('test-mode event is acknowledged and ignored', result.status === 200 && result.body.ignored === 'test_mode_event', JSON.stringify(result.body));
-    check('test-mode event writes no production rows', calls.length === 0, `writes: ${calls.length}`);
+    check('test-mode event writes no production rows', calls.length === 0, `unexpected calls: ${calls.length}`);
   }
 
   // -------------------------------------------------- happy path: paid -> key
@@ -290,10 +324,11 @@ async function main(): Promise<void> {
 
     check('returns 200', result.status === 200, JSON.stringify(result.body));
     check('reports issued: true', result.body.issued === true, JSON.stringify(result.body));
-    check('exactly one insert was attempted', calls.length === 1, `attempts: ${calls.length}`);
-    check('inserts into /rest/v1/license_keys', calls[0]?.url === 'https://stub.supabase.co/rest/v1/license_keys', calls[0]?.url);
+    check('exactly one insert was attempted', calls.filter((call) => call.url.includes('/license_keys')).length === 1, `license inserts: ${calls.filter((call) => call.url.includes('/license_keys')).length}`);
+    const licenseWrites = calls.filter((call) => call.url.includes('/license_keys'));
+    check('inserts into /rest/v1/license_keys', licenseWrites[0]?.url === 'https://stub.supabase.co/rest/v1/license_keys', licenseWrites[0]?.url);
 
-    const row = calls[0]?.body[0] ?? {};
+    const row = licenseWrites[0]?.body[0] ?? {};
     check('row has a well-formed license_key', KEY_PATTERN.test(String(row.license_key)), String(row.license_key));
     check('row records the checkout session id', row.stripe_session_id === 'cs_test_a1B2c3D4e5F6g7H8', String(row.stripe_session_id));
     check('row is active', row.active === true);
@@ -319,7 +354,7 @@ async function main(): Promise<void> {
     check('replay returns 200 (Stripe stops retrying)', result.status === 200, JSON.stringify(result.body));
     check('replay reports already_issued: true', result.body.already_issued === true, JSON.stringify(result.body));
     check('replay reports issued: false', result.body.issued === false, JSON.stringify(result.body));
-    check('replay made one attempt only', calls.length === 1, `attempts: ${calls.length}`);
+    check('replay made one attempt only', calls.filter((call) => call.url.includes('/license_keys')).length === 1, `license inserts: ${calls.filter((call) => call.url.includes('/license_keys')).length}`);
   }
 
   // ------------------------------------------------------- key collision retry
@@ -340,8 +375,9 @@ async function main(): Promise<void> {
     });
 
     check('collision then success returns 200', result.status === 200, JSON.stringify(result.body));
-    check('collision retried exactly once', calls.length === 2, `attempts: ${calls.length}`);
-    check('second attempt used a different key', calls[1]?.body[0]?.license_key !== calls[0]?.body[0]?.license_key);
+    const licenseWrites = calls.filter((call) => call.url.includes('/license_keys'));
+    check('collision retried exactly once', licenseWrites.length === 2, `license inserts: ${licenseWrites.length}`);
+    check('second attempt used a different key', licenseWrites[1]?.body[0]?.license_key !== licenseWrites[0]?.body[0]?.license_key);
   }
 
   // ----------------------------------------------------------- unpaid + other
@@ -357,7 +393,7 @@ async function main(): Promise<void> {
       nowMs: now,
     });
     check('unpaid session returns 200', result.status === 200, JSON.stringify(result.body));
-    check('unpaid session inserts nothing', calls.length === 0, `attempts: ${calls.length}`);
+    check('unpaid session inserts nothing', calls.filter((call) => call.url.includes('/license_keys')).length === 0, `license inserts: ${calls.filter((call) => call.url.includes('/license_keys')).length}`);
   }
   {
     const otherBody = sessionEvent({}, 'payment_intent.created');
@@ -370,7 +406,7 @@ async function main(): Promise<void> {
       nowMs: now,
     });
     check('unrelated event returns 200', result.status === 200, JSON.stringify(result.body));
-    check('unrelated event inserts nothing', calls.length === 0, `attempts: ${calls.length}`);
+    check('unrelated event inserts no license key', calls.filter((call) => call.url.includes('/license_keys')).length === 0);
   }
 
   // -------------------------------------------------------- forged + failures
