@@ -1,5 +1,21 @@
 -- Runs against the exact combined Toby migration in an isolated PostgreSQL database.
 do $$
+begin
+ if public.plan_search_limit('free') <> 10 then
+  raise exception 'plan_search_limit free must be 10, got %', public.plan_search_limit('free');
+ end if;
+ if public.plan_search_limit('plus') <> 50 then
+  raise exception 'plan_search_limit plus must be 50, got %', public.plan_search_limit('plus');
+ end if;
+ if pg_get_functiondef('public.get_search_quota(uuid,boolean)'::regprocedure) ~ 'else 5 end'
+    or pg_get_functiondef('public.reserve_search_quota(uuid,boolean)'::regprocedure) ~ 'else 5 end'
+    or pg_get_functiondef('public.get_my_quota()'::regprocedure) ~ 'v_limit integer := 5;' then
+  raise exception 'a governing quota RPC still carries the retired 5-search free fallback';
+ end if;
+end;
+$$;
+
+do $$
 declare
  v jsonb; i integer; free_id uuid:='00000000-0000-4000-8000-000000000001';
  plus_id uuid:='00000000-0000-4000-8000-000000000002';
