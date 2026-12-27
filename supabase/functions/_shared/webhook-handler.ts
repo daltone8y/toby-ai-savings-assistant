@@ -28,7 +28,8 @@
  *     closed as won releases the dispute hold and re-reads the subscription.
  *   - Real Stripe dispute objects carry `charge`/`payment_intent`, NOT
  *     `customer`. Disputes (and refunds) are resolved charge -> invoice ->
- *     subscription/customer, with linkage checked against the stored row so
+ *     subscription/customer (Basil+: charge -> payment_intent ->
+ *     invoice_payments -> invoice, since charge.invoice was removed), with linkage checked against the stored row so
  *     a charge for an old subscription cannot downgrade a newer one.
  *   - Every processed event id is recorded in `stripe_webhook_events`
  *     AFTER successful processing: exact replays are deduped, and the
@@ -368,6 +369,7 @@ async function stripeGet(
   doFetch: typeof fetch,
   deps: WebhookDeps,
   path: string,
+  stripeVersion?: string,
 ): Promise<Record<string, unknown>> {
   if (!deps.stripeSecretKey) {
     throw new RetryableError("stripe secret key not configured");
@@ -375,7 +377,10 @@ async function stripeGet(
   let response: Response;
   try {
     response = await doFetch(`https://api.stripe.com/v1/${path}`, {
-      headers: { Authorization: `Bearer ${deps.stripeSecretKey}` },
+      headers: {
+        Authorization: `Bearer ${deps.stripeSecretKey}`,
+        ...(stripeVersion ? { "Stripe-Version": stripeVersion } : {}),
+      },
     });
   } catch {
     throw new RetryableError("stripe retrieve failed");
@@ -1223,7 +1228,9 @@ function subscriptionOfInvoice(invoice: Record<string, unknown>): string | null 
 /**
  * Refunds and disputes.
  *
- * Resolution is charge -> invoice -> subscription/customer, re-read from
+ * Resolution is charge -> invoice -> subscription/customer (on Basil+
+ * via payment_intent -> invoice_payments, charge.invoice having been
+ * removed), re-read from
  * Stripe when a key is configured (a real dispute object has no `customer`
  * field at all, which is why the old customer-keyed handler never fired).
  * Linkage is verified against the stored row: a charge belonging to a
@@ -1286,9 +1293,46 @@ async function handleChargeEvent(
   const customerId = idOf(charge.customer);
   let subscriptionId: string | null = null;
   const invoiceValue = charge.invoice;
-  const invoiceId = idOf(invoiceValue);
+  let invoiceId = idOf(invoiceValue);
   if (invoiceValue && typeof invoiceValue === "object") {
     subscriptionId = subscriptionOfInvoice(invoiceValue as Record<string, unknown>);
+  }
+  if (!invoiceId) {
+    // Stripe API 2025-03-31.basil removed `invoice` from Charge and
+    // PaymentIntent; the charge<->invoice link now lives on the
+    // InvoicePayment object. Resolve charge -> payment_intent (or the
+    // charge itself) -> invoice_payments -> invoice. Pin the Basil
+    // version for this lookup so it works whatever the account's
+    // default API version is. A lookup failure is retryable (500,
+    // event unrecorded), never a silent charge_without_subscription.
+    const paymentIntentId = idOf(charge.payment_intent) ??
+      (isDispute ? idOf(object.payment_intent) : null);
+    const lookups: Array<{ type: string; key: string; value: string }> = [];
+    if (paymentIntentId) {
+      lookups.push({ type: "payment_intent", key: "payment_intent", value: paymentIntentId });
+    }
+    lookups.push({ type: "charge", key: "charge", value: chargeId });
+    for (const lookup of lookups) {
+      const list = await stripeGet(
+        doFetch,
+        deps,
+        `invoice_payments?payment[type]=${lookup.type}` +
+          `&payment[${lookup.key}]=${encodeURIComponent(lookup.value)}&limit=10`,
+        "2025-03-31.basil",
+      );
+      const data = Array.isArray(list.data)
+        ? list.data as Array<Record<string, unknown>>
+        : [];
+      const match = data.find((entry) => {
+        const payment = (entry.payment ?? {}) as Record<string, unknown>;
+        return idOf(payment[lookup.key]) === lookup.value &&
+          entry.status !== "canceled";
+      });
+      if (match) {
+        invoiceId = idOf(match.invoice);
+        if (invoiceId) break;
+      }
+    }
   }
   if (!subscriptionId && invoiceId) {
     const invoice = await stripeGet(

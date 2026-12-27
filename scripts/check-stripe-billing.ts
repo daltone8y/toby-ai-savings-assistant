@@ -120,6 +120,7 @@ interface World {
   stripeSubs: Map<string, Row>;     // Stripe subscriptions by id
   charges: Map<string, Row>;        // Stripe charges by id
   invoices: Map<string, Row>;       // Stripe invoices by id
+  invoicePayments: Row[];           // Stripe InvoicePayments (Basil linkage)
   cancels: string[];                // successful DELETE /subscriptions/:id
   cancelAttempts: string[];         // every DELETE attempt, incl. failures
   refunds: Row[];                   // successful POST /refunds (by idempotency key)
@@ -141,7 +142,7 @@ function world(seedRow: Row | null = null): World {
   const w: World = {
     subs: new Map(seedRow ? [[String(seedRow.user_id), { ...seedRow }]] : []),
     holds: [], events: [],
-    stripeSubs: new Map(), charges: new Map(), invoices: new Map(),
+    stripeSubs: new Map(), charges: new Map(), invoices: new Map(), invoicePayments: [],
     cancels: [], cancelAttempts: [], refunds: [], paymentIntents: new Map(),
     failStripeGet: null, failDbGet: null,
     failCancel: null, failRefund: null, failHoldWrite: null,
@@ -208,6 +209,19 @@ function world(seedRow: Row | null = null): World {
         };
         w.refunds.push(refund);
         return json(refund);
+      }
+      if (resource === 'invoice_payments' && method === 'GET') {
+        const type = url.searchParams.get('payment[type]');
+        const pi = url.searchParams.get('payment[payment_intent]');
+        const ch = url.searchParams.get('payment[charge]');
+        const rows = w.invoicePayments.filter((entry) => {
+          const payment = (entry.payment ?? {}) as Row;
+          if (type && payment.type !== type) return false;
+          if (pi && payment.payment_intent !== pi) return false;
+          if (ch && payment.charge !== ch) return false;
+          return true;
+        });
+        return json({ data: rows });
       }
       if (resource === 'charges' && method === 'GET') {
         const charge = w.charges.get(id);
@@ -798,6 +812,58 @@ async function main(): Promise<void> {
     }));
     check('unlinked charge refund ignored', r.body.ignored === 'charge_without_subscription' &&
       w.subs.get(userId)?.plan === 'plus', JSON.stringify(r.body));
+  }
+  // Basil shape (2025-03-31+): charge has NO invoice field; linkage is
+  // charge -> payment_intent -> invoice_payments -> invoice -> parent
+  // subscription. This is the live test-mode refund that was ignored as
+  // charge_without_subscription, leaving Plus in place.
+  {
+    const w = world(plusRow);
+    seedPaid(w);
+    w.charges.set('ch_1', {
+      id: 'ch_1', customer: 'cus_1', payment_intent: 'pi_1',
+      amount: 799, amount_refunded: 799, currency: 'usd',
+    });
+    w.invoices.set('in_1', {
+      id: 'in_1', customer: 'cus_1',
+      parent: { type: 'subscription_details', subscription_details: { subscription: 'sub_1' } },
+    });
+    w.invoicePayments.push({
+      id: 'inpay_1', invoice: 'in_1', status: 'paid',
+      payment: { type: 'payment_intent', payment_intent: 'pi_1' },
+    });
+    const r = await send(w, evt('charge.refunded', {
+      id: 'ch_1', customer: 'cus_1', payment_intent: 'pi_1',
+      amount: 799, amount_refunded: 799, currency: 'usd',
+    }));
+    check('basil full refund ends plus', r.body.plan === 'free' &&
+      w.subs.get(userId)?.plan === 'free' &&
+      w.subs.get(userId)?.status === 'refunded', JSON.stringify(r.body));
+    check('basil full refund writes hold and cancels',
+      w.holds.length === 1 && w.holds[0].reason === 'refund' &&
+      w.holds[0].stripe_subscription_id === 'sub_1' && w.cancels.includes('sub_1'));
+    const updated = await send(w, evt('customer.subscription.updated', stripeSub(),
+      { created: nowSec + 20 }));
+    check('basil refund -> subscription.updated cannot restore plus',
+      w.subs.get(userId)?.plan === 'free' && updated.body.ignored === 'billing_hold',
+      JSON.stringify(updated.body));
+  }
+  // Basil one-time charge: payment_intent present but no invoice payment
+  // links it to any invoice, so Plus is untouched.
+  {
+    const w = world(plusRow);
+    seedPaid(w);
+    w.charges.set('ch_basil_one_time', {
+      id: 'ch_basil_one_time', customer: 'cus_1', payment_intent: 'pi_one_time',
+      amount: 799, amount_refunded: 799, currency: 'usd',
+    });
+    const r = await send(w, evt('charge.refunded', {
+      id: 'ch_basil_one_time', customer: 'cus_1', payment_intent: 'pi_one_time',
+      amount: 799, amount_refunded: 799, currency: 'usd',
+    }));
+    check('basil unlinked charge refund ignored',
+      r.body.ignored === 'charge_without_subscription' &&
+      w.subs.get(userId)?.plan === 'plus' && w.holds.length === 0, JSON.stringify(r.body));
   }
 
   // ---- Realistic dispute payload: NO customer field, only charge.
